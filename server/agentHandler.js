@@ -21,13 +21,13 @@ const stageById = Object.fromEntries(stages.map((s) => [s.id, s]));
 // else (not signed in, not an approved supervisor) just sees simulated mode.
 export const health = (env, auth = { ok: true }) => ({ openai: !!env.OPENAI_API_KEY && auth.ok, anthropic: false });
 
-// What each stage should produce. The model only sees the request text and
-// document METADATA (names/codes) — not file contents — so it must not
-// invent findings about drawings it has not seen.
+// What each stage should produce. The model sees the request text and document
+// names/codes, plus any images/PDFs the supervisor attached to the request, so
+// it must not invent findings about drawings it has not seen.
 const GUIDE = {
   scope: 'حدّد نطاق العمل بنقاط واضحة، وما المطلوب توفيره من معلومات إضافية، وربطه بمعايير القبول.',
   governance: 'نفّذ فحص بوابة الحوكمة: اكتمال المعلومات والمرفقات والصلاحيات، وأي نواقص أو مخاطر تمنع البدء. قرّر: اجتياز أو اجتياز مشروط أو عدم اجتياز.',
-  execution: 'نفّذ المراجعة التخصصية الأولية ضمن اختصاصك. المتاح لك وصف الطلب وأسماء الوثائق فقط (لا محتواها): قدّم قائمة فحوص ومخاطر محتملة وما يجب التحقق منه على الوثائق، مصنّفة (عالية/متوسطة/منخفضة) مع الإجراء المطلوب. اذكر الافتراضات صراحةً.',
+  execution: 'نفّذ المراجعة التخصصية الأولية ضمن اختصاصك. المتاح لك وصف الطلب وأسماء الوثائق فقط (إلا إذا أُرفقت الصور/الملفات فاقرأها واذكر ما تراه فيها فعلاً): قدّم قائمة فحوص ومخاطر محتملة وما يجب التحقق منه على الوثائق، مصنّفة (عالية/متوسطة/منخفضة) مع الإجراء المطلوب. اذكر الافتراضات صراحةً.',
   collaboration: 'قدّم ملاحظات تخصصك على عمل الوكيل الرئيسي: نقاط التعارض أو الاعتماد المتبادل المحتملة مع تخصصك وما تحتاجه منه.',
   review: 'راجع مخرجات المراحل السابقة مقابل معايير القبول. اذكر الملاحظات مصنّفة (جوهرية/ثانوية) مع الإجراء المطلوب، وما إذا كان المخرج جاهزاً.',
   revision: 'عالج ملاحظات المراجعة الفنية (أو ملاحظة المشرف الفني إن وُجدت) واذكر ما تغيّر في المخرج.',
@@ -87,7 +87,7 @@ function userPrompt(b) {
     '',
     `معايير القبول:\n${service.acceptance.map((a) => `- ${a}`).join('\n')}`,
     `المراجع المعيارية (مبدئية): ${service.standards.join('، ')}`,
-    docs ? `\nالوثائق المتاحة (أسماء فقط):\n${docs}` : '\nلا توجد وثائق مرفقة.',
+    docs ? `\nالوثائق المتاحة${b.files?.length ? ' (الملفات المرفقة بالصور/PDF مرفقة مع هذه الرسالة لتقرأها)' : ' (أسماء فقط)'}:\n${docs}` : '\nلا توجد وثائق مرفقة.',
     prev ? `\nمخرجات المراحل السابقة:\n${prev}` : '',
   ].join('\n');
 }
@@ -121,8 +121,50 @@ async function callOpenAI(env, model, messages, schema) {
   }
 }
 
-/** body.op = 'step' | 'chat'. Returns a JSON-serialisable object or throws. */
+const IMAGE_MIME = /^data:image\/(png|jpe?g|webp|gif);base64,/i;
+const PDF_MIME = /^data:application\/pdf;base64,/i;
+const MAX_FILES = 3;
+const MAX_FILE_CHARS = 4.2e6; // total base64 characters (about 3 MB of files)
+
+/** Text + the user's images/PDFs as OpenAI content parts. Anything malformed is dropped. */
+function withFiles(text, files) {
+  if (!Array.isArray(files) || !files.length) return text;
+  const parts = [{ type: 'text', text }];
+  let chars = 0;
+  for (const f of files.slice(0, MAX_FILES)) {
+    const data = typeof f?.data === 'string' ? f.data : '';
+    if (!data || chars + data.length > MAX_FILE_CHARS) continue;
+    if (IMAGE_MIME.test(data)) parts.push({ type: 'image_url', image_url: { url: data } });
+    else if (PDF_MIME.test(data)) parts.push({ type: 'file', file: { filename: clip(String(f.name || 'file.pdf'), 80), file_data: data } });
+    else continue;
+    chars += data.length;
+  }
+  return parts.length > 1 ? parts : text;
+}
+
+/** Voice note -> text (OpenAI transcription). body.audio is a data: URL. */
+async function transcribe(body, env) {
+  const m = /^data:(audio\/[\w.+-]+)(?:;[^,]*)?;base64,(.+)$/s.exec(String(body.audio || ''));
+  if (!m) throw new Error('invalid audio');
+  const bytes = Buffer.from(m[2], 'base64');
+  if (bytes.length > 3 * 1024 * 1024) throw new Error('audio too large');
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: m[1] }), clip(String(body.filename || 'voice.webm'), 60));
+  form.append('model', env.OPENAI_MODEL_TRANSCRIBE || 'gpt-4o-mini-transcribe');
+  form.append('language', 'ar');
+  const res = await fetch(`${env.OPENAI_BASE_URL || 'https://api.openai.com/v1'}/audio/transcriptions`, {
+    method: 'POST', headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` }, body: form, signal: AbortSignal.timeout(60000),
+  });
+  if (!res.ok) throw new Error(`OpenAI ${res.status}: ${clip((await res.text()).replace(/sk-[A-Za-z0-9_-]+/g, '[key]'), 200)}`);
+  return { text: String((await res.json()).text || '') };
+}
+
+/** body.op = 'step' | 'chat' | 'transcribe'. Returns a JSON-serialisable object or throws. */
 export async function handle(body, env) {
+  if (body.op === 'transcribe') {
+    if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not set');
+    return transcribe(body, env);
+  }
   const agent = agentById[body.agentId];
   if (!agent) throw new Error('unknown agent');
   if (agent.provider !== 'openai') throw new Error(`provider "${agent.provider}" is not configured`);
@@ -140,7 +182,7 @@ export async function handle(body, env) {
 
   const text = await callOpenAI(env, model, [
     { role: 'system', content: systemPrompt(agent) },
-    { role: 'user', content: userPrompt(body) },
+    { role: 'user', content: withFiles(userPrompt(body), body.files) },
   ], SCHEMA);
   const out = JSON.parse(text);
   return { ...out, model };

@@ -46,6 +46,7 @@ export class WorkflowEngine {
       documents: seedDocuments.map((d) => ({ ...d, source: 'library' })),
       deliverables: [],
       chats: {},
+      meeting: null, // { id, topic, agentIds, messages:[{role,agentId?,text,ts}], thinking }
     };
     this.log('system', 'تم تشغيل المكتب الفني — الوكلاء جاهزون', null, null);
   }
@@ -56,7 +57,7 @@ export class WorkflowEngine {
     this.log('system', this.executor.simulated ? 'وضع المحاكاة: لا يوجد مفتاح للنموذج' : 'وضع الوكلاء الحقيقيين: النماذج متصلة عبر الخادم');
   }
 
-  // ── subscription ───────────────────────────────────────────
+  // ── subscription ───────────────────────────────────────────────────
   subscribe = (fn) => { this.listeners.add(fn); return () => this.listeners.delete(fn); };
   getState = () => this.state;
   dispose() { this.clock.dispose(); }
@@ -87,10 +88,10 @@ export class WorkflowEngine {
     this.set({ activity: [entry, ...this.state.activity].slice(0, 300) });
   }
 
-  // ── public actions ─────────────────────────────────────────
+  // ── public actions ─────────────────────────────────────────────────────
   setSpeed(s) { this.clock.setSpeed(s); this.set({ speed: s }); }
 
-  /** request: { clientId, projectId, serviceId, priority, description, documents:[names] } */
+  /** request: { clientId, projectId, serviceId, priority, description, documents:[names], attachments:[...] } */
   createTask(request) {
     const service = serviceById[request.serviceId];
     const project = projectById[request.projectId];
@@ -106,9 +107,11 @@ export class WorkflowEngine {
       })),
     };
     // Attached documents enter the library as incoming documents.
+    const atts = task.request.attachments || [];
     const incoming = task.request.documents.map((name, i) => ({
       id: `inc-${id}-${i}`, code: `${project.code}-INC-${String(++this.seq.doc).padStart(4, '0')}`, rev: '0',
-      title: name, type: 'وارد مع الطلب', project: project.code, source: 'request', taskId: id,
+      title: name, type: atts[i]?.voice ? 'ملاحظة صوتية' : 'وارد مع الطلب', project: project.code, source: 'request', taskId: id,
+      url: atts[i]?.url || null, // lets the Documents tab open the original file
     }));
     this.set({ tasks: [task, ...this.state.tasks], documents: [...incoming, ...this.state.documents] });
     this.log('system', `طلب جديد ${id}: ${service.short} — ${project.code}`, 'chief', id);
@@ -137,6 +140,56 @@ export class WorkflowEngine {
     add({ role: 'agent', text: reply, ts: Date.now() });
   }
 
+  // ── meetings ─────────────────────────────────────────────────────
+  /** Agents that are free to join a meeting (no stage running). */
+  isFree(agentId) { return !this.busy[agentId] && !this.state.agents[agentId].taskId; }
+
+  /** The supervisor picks agents; they walk to the boardroom. Returns {ok, message}. */
+  startMeeting({ agentIds, topic }) {
+    if (this.state.meeting) return { ok: false, message: 'هناك اجتماع جارٍ بالفعل — أنهِه أولاً.' };
+    const ids = [...new Set(agentIds)].filter((id) => agentById[id] && this.isFree(id)).slice(0, 6);
+    if (!ids.length) return { ok: false, message: 'اختر وكيلاً واحداً على الأقل (غير مشغول بمهمة).' };
+    const meeting = { id: Date.now(), topic: (topic || '').trim() || 'اجتماع تنسيقي', agentIds: ids, messages: [], thinking: false };
+    this.set({ meeting });
+    this.log('meeting', `بدأ اجتماع «${meeting.topic}» في قاعة الاجتماعات (${ids.length} مشاركين)`, ids[0]);
+    this.moveTo(ids, { type: 'room', roomId: 'boardroom' }, false);
+    ids.forEach((id) => this.say(id, 'وصلت إلى قاعة الاجتماعات'));
+    return { ok: true, message: 'الوكلاء في طريقهم إلى قاعة الاجتماعات.' };
+  }
+
+  /** The supervisor speaks; every participant answers (in parallel). */
+  async meetingSay(text) {
+    const m0 = this.state.meeting;
+    if (!m0 || m0.thinking || !text.trim()) return;
+    const add = (msg) => { const m = this.state.meeting; if (m && m.id === m0.id) this.set({ meeting: { ...m, messages: [...m.messages, msg] } }); };
+    add({ role: 'user', text: text.trim(), ts: Date.now() });
+    this.set({ meeting: { ...this.state.meeting, thinking: true } });
+    const history = this.state.meeting.messages.map((x) => ({ role: x.role === 'user' ? 'user' : 'agent', text: x.agentId ? `${agentById[x.agentId].short}: ${x.text}` : x.text }));
+    await Promise.all(m0.agentIds.map(async (id) => {
+      let reply;
+      try {
+        reply = await this.executor.reply({
+          agent: agentById[id], task: null, history,
+          message: `[اجتماع «${m0.topic}» بحضور ${m0.agentIds.map((a) => agentById[a].short).join('، ')}] ${text.trim()}`,
+        });
+      } catch { reply = 'تعذر الرد الآن.'; }
+      add({ role: 'agent', agentId: id, text: reply, ts: Date.now() });
+      this.say(id, reply.length > 80 ? reply.slice(0, 80) + '…' : reply);
+    }));
+    const m = this.state.meeting;
+    if (m && m.id === m0.id) this.set({ meeting: { ...m, thinking: false } });
+  }
+
+  /** End the meeting; free agents walk back to their desks. */
+  endMeeting() {
+    const m = this.state.meeting;
+    if (!m) return;
+    this.set({ meeting: null });
+    this.log('meeting', `انتهى اجتماع «${m.topic}»`, m.agentIds[0]);
+    const back = m.agentIds.filter((id) => !this.busy[id] && !this.state.agents[id].taskId);
+    if (back.length) this.moveTo(back, { type: 'desk' }, false);
+  }
+
   /** QA/QC walks to the agent's desk to review work in progress. */
   requestReview(agentId) {
     const st = this.state.agents[agentId];
@@ -156,7 +209,7 @@ export class WorkflowEngine {
     return { ok: true, message: 'تم إرسال مهندس الجودة لمراجعة العمل.' };
   }
 
-  // ── movement & speech ──────────────────────────────────────
+  // ── movement & speech ──────────────────────────────────────────────────
   say(agentId, text) {
     this.patchAgent(agentId, { bubble: { text, at: performance.now(), dur: 3800 } });
   }
@@ -189,7 +242,7 @@ export class WorkflowEngine {
 
   roomName(id) { return roomById[id]?.name || id; }
 
-  // ── workflow runner ────────────────────────────────────────
+  // ── workflow runner ───────────────────────────────────────────────────────
   async runTask(taskId) {
     let i = 0;
     while (i < stageDefs.length) {

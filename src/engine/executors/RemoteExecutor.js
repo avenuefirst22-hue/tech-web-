@@ -14,6 +14,10 @@ async function post(endpoint, body) {
   return data;
 }
 
+// Only these stages receive the actual image/PDF content (to save credit and request size).
+const FILE_STAGES = new Set(['execution', 'review']);
+const SEND_LIMIT = 3 * 1024 * 1024;
+
 export class RemoteExecutor {
   constructor({ endpoint = '/api/agent' } = {}) { this.endpoint = endpoint; }
 
@@ -23,7 +27,18 @@ export class RemoteExecutor {
     const attached = documents.filter((d) => d.taskId === task.id).map((d) => ({ code: d.code, title: d.title, type: d.type }));
     const library = documents.filter((d) => d.project === project.code && d.source !== 'request').slice(0, 6)
       .map((d) => ({ code: d.code, title: d.title, type: d.type }));
+    // Images and PDFs the user attached (voice notes are transcribed into the description instead).
+    let files = [];
+    if (FILE_STAGES.has(stage.id)) {
+      let total = 0;
+      for (const a of task.request.attachments || []) {
+        if ((a.kind !== 'image' && a.kind !== 'pdf') || !a.dataUrl || total + a.size > SEND_LIMIT) continue;
+        total += a.size;
+        files.push({ name: a.name, mime: a.mime || (a.kind === 'pdf' ? 'application/pdf' : ''), data: a.dataUrl });
+      }
+    }
     return {
+      files,
       op: 'step', agentId, stageId: stage.id, taskId: task.id,
       serviceId: service.id, projectId: project.id, priority: priority.id,
       description: task.request.description, documents: [...attached, ...library],

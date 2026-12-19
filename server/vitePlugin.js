@@ -5,7 +5,7 @@ import { authorize, allowCall } from './auth.js';
 
 const readBody = (req) => new Promise((resolve, reject) => {
   let d = '';
-  req.on('data', (c) => { d += c; if (d.length > 2e6) reject(new Error('too large')); });
+  req.on('data', (c) => { d += c; if (d.length > 8e6) reject(new Error('too large')); });
   req.on('end', () => { try { resolve(JSON.parse(d || '{}')); } catch (e) { reject(e); } });
 });
 
