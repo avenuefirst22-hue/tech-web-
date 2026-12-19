@@ -63,8 +63,19 @@ npm run dev
 
 Files: `server/agentHandler.js` (prompts + provider calls), `server/vitePlugin.js` (dev), `api/agent.js` + `api/health.js` (Vercel), `src/engine/executors/RoutingExecutor.js` and `RemoteExecutor.js`. `ClaudeExecutor.js` is now just a reference stub.
 
+## Supervisor login (Supabase)
+
+When `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are set, the app shows a sign-in screen and the agent endpoint is locked:
+
+- `/api/agent` accepts only a valid Supabase session whose **confirmed** email is in `SUPERVISOR_EMAILS` (comma-separated, server-side only). Everyone else gets 401/403 and `/api/health` reports no live agents, so they only ever see simulated mode.
+- Accounts are created by you in Supabase (**Authentication → Users → Add user**, tick *Auto Confirm*). There is no sign-up screen. Also switch off **Allow new users to sign up** in Supabase (Authentication → Sign In / Providers); the allowlist already protects your OpenAI credit even if you don't.
+- On Vercel the gate **fails closed**: with no Supabase env, every call is refused. Locally, with no Supabase env, login is skipped so `npm run dev` just works.
+- Set `SUPERVISOR_EMAILS` and `OPENAI_API_KEY` in Vercel → Settings → Environment Variables, then redeploy.
+
+Files: `server/auth.js`, `src/lib/supabase.js`, `src/ui/AuthGate.jsx`, `src/ui/Login.jsx`.
+
 ## Later phases (structure already fits)
 
-- **Supabase:** persist `tasks`, `activity`, `documents`, `deliverables` (replace the in-memory arrays in `WorkflowEngine`), Storage for attachments (the request form currently records file names only), Auth for supervisors/teams. Add a `tenant_id` for multi-client.
+- **Supabase:** persist `tasks`, `activity`, `documents`, `deliverables` (replace the in-memory arrays in `WorkflowEngine`; the tables and RLS already exist), Storage for attachments (the request form currently records file names only). Supervisor login is done (see above). Add a `tenant_id` for multi-client.
 - **Orchestration:** run `execute()` stages in n8n/queue workers; the engine becomes a thin state machine fed by events.
 - **Deploy:** `npm run build` → Vercel (static site + serverless function for the agent endpoint).
