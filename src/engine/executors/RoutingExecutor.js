@@ -9,6 +9,7 @@
 import { Executor } from './Executor.js';
 import { SimulatedExecutor } from './SimulatedExecutor.js';
 import { RemoteExecutor } from './RemoteExecutor.js';
+import { authHeaders } from '../../lib/supabase.js';
 
 export class RoutingExecutor extends Executor {
   constructor({ maxCallsPerTask = 40 } = {}) {
@@ -26,7 +27,7 @@ export class RoutingExecutor extends Executor {
   /** Ask the backend whether a provider key is configured. */
   async init() {
     try {
-      const h = await (await fetch('/api/health')).json();
+      const h = await (await fetch('/api/health', { headers: await authHeaders() })).json();
       this.live = !!h.openai;
       this.label = this.live ? 'OPENAI' : '';
     } catch { this.live = false; }

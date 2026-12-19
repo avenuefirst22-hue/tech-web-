@@ -6,4 +6,10 @@ import { RoutingExecutor } from './executors/RoutingExecutor.js';
 
 const executor = new RoutingExecutor();
 export const engine = new WorkflowEngine({ executor });
-executor.init().then(() => engine.refreshMode());
+
+/** Re-check whether live agents are available (called again after the supervisor signs in). */
+export async function refreshLive() {
+  await executor.init();
+  engine.refreshMode();
+}
+refreshLive();

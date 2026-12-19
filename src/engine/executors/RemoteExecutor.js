@@ -4,8 +4,11 @@
 // sends ids and facts. Provider/model are chosen per agent in agents.js.
 // ─────────────────────────────────────────────────────────────
 
+import { authHeaders } from '../../lib/supabase.js';
+
 async function post(endpoint, body) {
-  const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  // The session token proves to the server that a signed-in supervisor is calling.
+  const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeaders()) }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;

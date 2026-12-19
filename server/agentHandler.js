@@ -1,7 +1,9 @@
+// ─────────────────────────────────────────────────────────────
 // Backend logic for real agents. Runs in Node only (Vite dev middleware
 // locally, Vercel functions in production). The API key lives HERE, never
 // in the browser. The client sends ids + facts; this file builds the prompt
 // from the same config files the UI uses.
+// ─────────────────────────────────────────────────────────────
 import { agents } from '../src/config/agents.js';
 import { services } from '../src/config/services.js';
 import { clients, projects, priorities } from '../src/config/demo.js';
@@ -15,7 +17,9 @@ const clientById = Object.fromEntries(clients.map((c) => [c.id, c]));
 const priorityById = Object.fromEntries(priorities.map((p) => [p.id, p]));
 const stageById = Object.fromEntries(stages.map((s) => [s.id, s]));
 
-export const health = (env) => ({ openai: !!env.OPENAI_API_KEY, anthropic: false });
+// Live agents are reported available only to an authorised caller, so everyone
+// else (not signed in, not an approved supervisor) just sees simulated mode.
+export const health = (env, auth = { ok: true }) => ({ openai: !!env.OPENAI_API_KEY && auth.ok, anthropic: false });
 
 // What each stage should produce. The model only sees the request text and
 // document METADATA (names/codes) — not file contents — so it must not

@@ -2,6 +2,7 @@ import React from 'react';
 import { brand } from '../config/brand.js';
 import { engine } from '../engine/index.js';
 import { t } from '../i18n/ar.js';
+import { supabase, signOut } from '../lib/supabase.js';
 
 export function LogoMark() {
   return (
@@ -38,6 +39,7 @@ export default function TopBar({ state, onNew, onResetView }) {
           ))}
         </div>
         <button className="primary" onClick={() => onNew()}>＋ طلب جديد</button>
+        {supabase && <button className="ghost" onClick={signOut} title="تسجيل الخروج">خروج</button>}
       </div>
     </header>
   );
