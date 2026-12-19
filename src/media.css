@@ -25,3 +25,4 @@ a.mini { text-decoration: none; }
 .panel-body button.danger { padding: 9px 14px; border-radius: 10px; border: 1px solid rgba(229,88,79,.6); background: rgba(229,88,79,.14); color: #ff9a92; cursor: pointer; font: inherit; font-weight: 600; }
 .panel-body button.danger:hover { background: rgba(229,88,79,.24); }
 .panel-body button.primary.wide { padding: 10px 14px; }
+.pick-actions { display: flex; gap: 6px; margin: 0 0 8px; }

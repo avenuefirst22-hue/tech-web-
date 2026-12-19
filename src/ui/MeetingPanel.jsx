@@ -9,7 +9,7 @@ import { fmtTime } from '../i18n/ar.js';
 
 const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
 
-/** Pick who joins the meeting, then talk to them. Everything here only calls engine actions. */
+/** Pick who joins the meeting (one, several or everyone), then talk to them. Only calls engine actions. */
 export default function MeetingPanel({ state, preselect, onClose, toast }) {
   const meeting = state.meeting;
   const [picked, setPicked] = useState(preselect ? [preselect] : []);
@@ -21,7 +21,9 @@ export default function MeetingPanel({ state, preselect, onClose, toast }) {
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [meeting?.messages.length]);
 
   const free = (id) => !state.agents[id].taskId && state.agents[id].status === 'idle';
-  const toggle = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= 6 ? p : [...p, id]));
+  const toggle = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  const freeIds = agents.filter((a) => free(a.id)).map((a) => a.id);
+  const allPicked = freeIds.length > 0 && freeIds.every((id) => picked.includes(id));
 
   const start = () => {
     const r = engine.startMeeting({ agentIds: picked, topic });
@@ -49,7 +51,11 @@ export default function MeetingPanel({ state, preselect, onClose, toast }) {
             <label className="field">موضوع الاجتماع
               <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="مثال: تنسيق تعارضات المصاعد" />
             </label>
-            <h4>من تريد أن يحضر؟ <small className="muted">({picked.length}/6)</small></h4>
+            <h4>من تريد أن يحضر؟ <small className="muted">({picked.length} من {freeIds.length} متاحين)</small></h4>
+            <div className="pick-actions">
+              <button type="button" className="mini" onClick={() => setPicked(allPicked ? [] : freeIds)}>{allPicked ? 'إلغاء تحديد الكل' : 'تحديد الكل'}</button>
+              {picked.length > 0 && !allPicked && <button type="button" className="mini" onClick={() => setPicked([])}>مسح</button>}
+            </div>
             <ul className="pick">
               {agents.map((a) => (
                 <li key={a.id}>
@@ -63,7 +69,7 @@ export default function MeetingPanel({ state, preselect, onClose, toast }) {
               ))}
             </ul>
             <button className="primary wide" disabled={!picked.length} onClick={start}>بدء الاجتماع</button>
-            <p className="muted small">يمشي المشاركون إلى قاعة الاجتماعات، وتتحدث معهم من هنا بالكتابة أو بالصوت.</p>
+            <p className="muted small">يمشي المشاركون إلى قاعة الاجتماعات، وتتحدث معهم من هنا بالكتابة أو بالصوت. كل مشارك يرد باستدعاء نموذج مستقل، فكلما زاد العدد زادت التكلفة.</p>
           </>
         ) : (
           <>
