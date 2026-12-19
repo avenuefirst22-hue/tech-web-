@@ -16,6 +16,7 @@ async function post(endpoint, body) {
 
 // Only these stages receive the actual image/PDF content (to save credit and request size).
 const FILE_STAGES = new Set(['execution', 'review']);
+const EXCERPT_STAGES = new Set(['scope', 'governance', 'execution', 'review', 'revision', 'compliance']);
 const SEND_LIMIT = 3 * 1024 * 1024;
 
 export class RemoteExecutor {
@@ -37,8 +38,10 @@ export class RemoteExecutor {
         files.push({ name: a.name, mime: a.mime || (a.kind === 'pdf' ? 'application/pdf' : ''), data: a.dataUrl });
       }
     }
+    // Text read out of imported Word / Excel / CAD files (kept short; the server caps it again).
+    const excerpts = (task.request.attachments || []).filter((a) => a.extracted).slice(0, 4).map((a) => ({ name: a.name, text: a.extracted.slice(0, 4000) }));
     return {
-      files,
+      files, excerpts: EXCERPT_STAGES.has(stage.id) ? excerpts : [],
       op: 'step', agentId, stageId: stage.id, taskId: task.id,
       serviceId: service.id, projectId: project.id, priority: priority.id,
       description: task.request.description, documents: [...attached, ...library],

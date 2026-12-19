@@ -21,9 +21,9 @@ const stageById = Object.fromEntries(stages.map((s) => [s.id, s]));
 // else (not signed in, not an approved supervisor) just sees simulated mode.
 export const health = (env, auth = { ok: true }) => ({ openai: !!env.OPENAI_API_KEY && auth.ok, anthropic: false });
 
-// What each stage should produce. The model sees the request text and document
-// names/codes, plus any images/PDFs the supervisor attached to the request, so
-// it must not invent findings about drawings it has not seen.
+// What each stage should produce. The model only sees the request text and
+// document METADATA (names/codes) — not file contents — so it must not
+// invent findings about drawings it has not seen.
 const GUIDE = {
   scope: 'حدّد نطاق العمل بنقاط واضحة، وما المطلوب توفيره من معلومات إضافية، وربطه بمعايير القبول.',
   governance: 'نفّذ فحص بوابة الحوكمة: اكتمال المعلومات والمرفقات والصلاحيات، وأي نواقص أو مخاطر تمنع البدء. قرّر: اجتياز أو اجتياز مشروط أو عدم اجتياز.',
@@ -71,6 +71,8 @@ function userPrompt(b) {
     .filter(([, v]) => v && (v.summary || v.output))
     .map(([k, v]) => `• ${stageById[k]?.name || k}: ${clip(v.summary, 200)}\n${clip(v.output, 900)}`)
     .join('\n');
+  const excerpts = (Array.isArray(b.excerpts) ? b.excerpts : []).slice(0, 4)
+    .map((e) => `--- ${clip(String(e?.name || 'ملف'), 80)} ---\n${clip(String(e?.text || ''), 4000)}`).join('\n');
   const docs = (b.documents || []).map((d) => `- ${d.code ? d.code + ' ' : ''}${d.title}${d.type ? ` (${d.type})` : ''}`).join('\n');
   const guide = b.stageId === 'revision' && b.supervisorNote
     ? `${GUIDE.revision}\nملاحظة المشرف الفني: «${clip(b.supervisorNote, 400)}»`
@@ -88,6 +90,7 @@ function userPrompt(b) {
     `معايير القبول:\n${service.acceptance.map((a) => `- ${a}`).join('\n')}`,
     `المراجع المعيارية (مبدئية): ${service.standards.join('، ')}`,
     docs ? `\nالوثائق المتاحة${b.files?.length ? ' (الملفات المرفقة بالصور/PDF مرفقة مع هذه الرسالة لتقرأها)' : ' (أسماء فقط)'}:\n${docs}` : '\nلا توجد وثائق مرفقة.',
+    excerpts ? `\nمحتوى الملفات المستوردة (Word/Excel/CAD) — نصوص مستخرجة آلياً قد تكون ناقصة:\n${excerpts}` : '',
     prev ? `\nمخرجات المراحل السابقة:\n${prev}` : '',
   ].join('\n');
 }
