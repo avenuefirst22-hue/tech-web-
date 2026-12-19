@@ -63,19 +63,23 @@ npm run dev
 
 Files: `server/agentHandler.js` (prompts + provider calls), `server/vitePlugin.js` (dev), `api/agent.js` + `api/health.js` (Vercel), `src/engine/executors/RoutingExecutor.js` and `RemoteExecutor.js`. `ClaudeExecutor.js` is now just a reference stub.
 
-## Supervisor login (Supabase)
+## Access control (no login by default)
 
-When `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are set, the app shows a sign-in screen and the agent endpoint is locked:
+The app has **no in-app login by default**. Who can reach it is decided by **Vercel Deployment Protection** (Project → Settings → Deployment Protection, *Vercel Authentication*): only people signed in to your Vercel team can open the site or call `/api/agent`. **Keep it ON.** If you switch it off, the site and the agent endpoint become public and anyone can spend your OpenAI balance.
 
-- `/api/agent` accepts only a valid Supabase session whose **confirmed** email is in `SUPERVISOR_EMAILS` (comma-separated, server-side only). Everyone else gets 401/403 and `/api/health` reports no live agents, so they only ever see simulated mode.
-- Accounts are created by you in Supabase (**Authentication → Users → Add user**, tick *Auto Confirm*). There is no sign-up screen. Also switch off **Allow new users to sign up** in Supabase (Authentication → Sign In / Providers); the allowlist already protects your OpenAI credit even if you don't.
-- On Vercel the gate **fails closed**: with no Supabase env, every call is refused. Locally, with no Supabase env, login is skipped so `npm run dev` just works.
-- Set `SUPERVISOR_EMAILS` and `OPENAI_API_KEY` in Vercel → Settings → Environment Variables, then redeploy.
+Extra brake: `/api/agent` allows at most 120 model calls per 10 minutes per server instance (`AGENT_CALLS_PER_10MIN` to change). It is a safety net, not a quota (each serverless instance counts separately).
+
+### Optional: in-app supervisor login (Supabase)
+
+The code for a login screen is included but dormant. Turn it on by setting `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` and `SUPERVISOR_EMAILS` (then redeploy). With it on:
+
+- `/api/agent` accepts only a valid Supabase session whose **confirmed** email is in `SUPERVISOR_EMAILS` (server-side). Everyone else gets 401/403 and `/api/health` reports no live agents.
+- Accounts are created by you in Supabase (**Authentication → Users → Add user**, *Auto Confirm*). There is no sign-up screen; also switch off *Allow new users to sign up*.
 
 Files: `server/auth.js`, `src/lib/supabase.js`, `src/ui/AuthGate.jsx`, `src/ui/Login.jsx`.
 
 ## Later phases (structure already fits)
 
-- **Supabase:** persist `tasks`, `activity`, `documents`, `deliverables` (replace the in-memory arrays in `WorkflowEngine`; the tables and RLS already exist), Storage for attachments (the request form currently records file names only). Supervisor login is done (see above). Add a `tenant_id` for multi-client.
+- **Supabase:** persist `tasks`, `activity`, `documents`, `deliverables` (replace the in-memory arrays in `WorkflowEngine`; the tables and RLS already exist), Storage for attachments (the request form currently records file names only). Add a `tenant_id` for multi-client.
 - **Orchestration:** run `execute()` stages in n8n/queue workers; the engine becomes a thin state machine fed by events.
 - **Deploy:** `npm run build` → Vercel (static site + serverless function for the agent endpoint).

@@ -4,8 +4,10 @@
 //   2. the user's email is confirmed and listed in SUPERVISOR_EMAILS.
 // Sign-ups on the Supabase project therefore cannot spend your OpenAI credit.
 //
-// Fail-closed on Vercel: if Supabase is not configured there, every call is
-// refused. Locally (no Supabase env) the gate is open so `npm run dev` works.
+// LOGIN IS OPTIONAL. With no Supabase env vars there is no login and the gate
+// is open: access is then controlled only by Vercel Deployment Protection
+// (keep it ON) plus the per-instance rate limit below. To turn login on, set
+// VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY and SUPERVISOR_EMAILS.
 // ─────────────────────────────────────────────────────────────
 
 export async function authorize(headers, env) {
@@ -13,9 +15,7 @@ export async function authorize(headers, env) {
   const key = env.VITE_SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_PUBLISHABLE_KEY;
 
   if (!url || !key) {
-    return env.VERCEL
-      ? { ok: false, status: 503, error: 'auth is not configured' }
-      : { ok: true, user: null };
+    return { ok: true, user: null }; // login not enabled
   }
 
   const raw = headers?.authorization || headers?.Authorization || '';
@@ -41,4 +41,16 @@ export async function authorize(headers, env) {
   if (!allow.length || !allow.includes(email)) return { ok: false, status: 403, error: 'not an approved supervisor' };
 
   return { ok: true, user: { id: user.id, email } };
+}
+
+// Simple per-instance cap on model calls (default 120 per 10 minutes) so a
+// stuck loop or an exposed URL cannot drain the OpenAI balance quickly.
+// Serverless instances each keep their own counter, so this is a brake, not a quota.
+const hits = [];
+export function allowCall(env, now = Date.now()) {
+  const limit = Number(env.AGENT_CALLS_PER_10MIN) || 120;
+  while (hits.length && now - hits[0] > 600000) hits.shift();
+  if (hits.length >= limit) return false;
+  hits.push(now);
+  return true;
 }
