@@ -6,6 +6,7 @@ import { clients, projects, priorities } from '../config/demo.js';
 import { AgentDot, Code } from './common.jsx';
 import { useEngineState } from './useEngine.js';
 import VoiceRecorder from './VoiceRecorder.jsx';
+import { IMPORT_ACCEPT } from '../lib/office.js';
 import { makeAttachment, sendableSize, transcribe, fmtSize, LIMITS } from '../lib/media.js';
 
 const samples = {
@@ -93,11 +94,11 @@ export default function NewRequestModal({ preset, onClose, onCreated }) {
               <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="اشرح المطلوب بإيجاز…" />
               <button type="button" className="link-btn" onClick={() => setDescription(samples[serviceId] || '')}>تعبئة مثال تجريبي</button>
             </label>
-            <div className="field">المرفقات (صور · PDF · ملاحظات صوتية)
-              <input type="file" multiple accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.dwg" onChange={(e) => { addFiles([...e.target.files]); e.target.value = ''; }} />
+            <div className="field">المرفقات / الاستيراد (صور · PDF · Word · Excel · CAD · ملاحظات صوتية)
+              <input type="file" multiple accept={`image/*,application/pdf,.pdf,.doc,.xls,${IMPORT_ACCEPT}`} onChange={(e) => { addFiles([...e.target.files]); e.target.value = ''; }} />
               <VoiceRecorder onRecorded={(a) => setAtts((cur) => [...cur, a])} />
               <small className="muted">
-                {live ? 'الصور وملفات PDF (حتى 3 ميجابايت) تُرسل للنموذج ليقرأها، والملاحظة الصوتية يمكن تفريغها نصاً.'
+                {live ? 'الصور وملفات PDF (حتى 3 ميجابايت) تُرسل للنموذج ليقرأها، ونصوص ملفات Word وExcel وCAD (DXF/DWG/STEP/IGES/STL) تُستخرج وتُرسل نصاً، والملاحظة الصوتية يمكن تفريغها نصاً.'
                   : 'وضع المحاكاة: الملفات تُحفظ في المتصفح فقط ولا يقرؤها أي نموذج.'}
               </small>
               {msg && <small className="voice-err">{msg}</small>}
@@ -109,6 +110,7 @@ export default function NewRequestModal({ preset, onClose, onCreated }) {
                       <div className="att-main">
                         <b>{a.kind === 'pdf' ? '📕 ' : a.kind === 'audio' ? '🎙 ' : a.kind === 'image' ? '🖼 ' : '📎 '}{a.name}</b>
                         <small>{fmtSize(a.size)}{a.seconds ? ` · ${a.seconds} ث` : ''}</small>
+                        {a.extractNote && <small className={a.extractWarn ? 'voice-err' : 'muted'}>{a.extractNote}{!a.extractWarn && !live ? ' (يستخدمه الوكلاء الحقيقيون فقط)' : ''}</small>}
                         {a.kind === 'audio' && <audio controls src={a.url} />}
                         {a.kind === 'audio' && live && !a.transcript && (
                           <button type="button" className="link-btn" disabled={busyId === a.id} onClick={() => toText(a)}>{busyId === a.id ? 'جارٍ التفريغ…' : 'تفريغ نصي وإضافته للوصف'}</button>

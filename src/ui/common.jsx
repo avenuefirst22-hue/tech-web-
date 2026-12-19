@@ -26,8 +26,14 @@ export function AgentDot({ agent, size = 30 }) {
 /** Keep Latin codes (document numbers) left-to-right inside RTL text. */
 export const Code = ({ children }) => <bdi dir="ltr" className="code">{children}</bdi>;
 
+/** Export a deliverable as Word / Excel / DXF (loaded on demand so the main bundle stays small). */
+export async function exportDeliverableAs(d, format) {
+  const { exportDeliverable } = await import('../lib/office.js');
+  return exportDeliverable(d, format);
+}
+
 export function downloadDeliverable(d) {
-  const blob = new Blob(['\uFEFF' + d.markdown], { type: 'text/markdown;charset=utf-8' });
+  const blob = new Blob(['﻿' + d.markdown], { type: 'text/markdown;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

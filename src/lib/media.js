@@ -2,6 +2,7 @@
 // Nothing is stored on a server: files live in memory for the session and are
 // sent to the agent endpoint only for stages that need them.
 import { authHeaders } from './supabase.js';
+import { extractText } from './office.js';
 
 export const LIMITS = {
   sendableBytes: 3 * 1024 * 1024, // images + PDFs sent to the model, total per request
@@ -32,7 +33,10 @@ export async function makeAttachment(file, { name, voice = false, seconds = 0 } 
   const mime = file.type || '';
   const nm = name || file.name || 'file';
   const kind = voice ? 'audio' : kindOf(mime, nm);
+  // Word / Excel / CAD / text files: read their content so the agents can use it.
+  const ex = kind === 'other' && !voice ? await extractText(Object.assign(file, file.name ? {} : { name: nm })) : { text: '', note: '' };
   return {
+    extracted: ex.text, extractNote: ex.note, extractWarn: !!ex.warn,
     id: `att-${Date.now()}-${++seq}`,
     name: nm, mime, size: file.size, kind, voice, seconds,
     url: URL.createObjectURL(file),     // for preview / playback / download

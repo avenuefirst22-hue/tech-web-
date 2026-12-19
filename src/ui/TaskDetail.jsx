@@ -5,7 +5,7 @@ import { services } from '../config/services.js';
 import { projects, clients } from '../config/demo.js';
 import { maxRevisionLoops } from '../config/workflow.js';
 import { brand } from '../config/brand.js';
-import { TaskPill, Code, priorityById, downloadDeliverable } from './common.jsx';
+import { TaskPill, Code, priorityById, downloadDeliverable, exportDeliverableAs } from './common.jsx';
 import Markdown from './Markdown.jsx';
 
 function Approval({ task, toast }) {
@@ -87,6 +87,12 @@ export default function TaskDetail({ taskId, state, onClose, toast }) {
             <div className="decide">
               <button className="primary" onClick={() => downloadDeliverable(dl)}>⬇ تنزيل (Markdown)</button>
               <button className="ghost" onClick={() => setOpen({ ...open, _dl: !open._dl })}>{open._dl ? 'إخفاء' : 'معاينة'}</button>
+            </div>
+            <div className="decide export-row">
+              <small className="muted">تصدير إلى:</small>
+              <button className="mini" onClick={() => exportDeliverableAs(dl, 'docx').catch((e) => toast(`تعذر التصدير: ${e.message}`, 'warn'))}>📄 Word</button>
+              <button className="mini" onClick={() => exportDeliverableAs(dl, 'xlsx').catch((e) => toast(`تعذر التصدير: ${e.message}`, 'warn'))}>📊 Excel</button>
+              <button className="mini" onClick={() => exportDeliverableAs(dl, 'dxf').catch((e) => toast(`تعذر التصدير: ${e.message}`, 'warn'))} title="DXF يفتحه أي إصدار من AutoCAD">📐 CAD (DXF)</button>
             </div>
             {open._dl && <div className="draft"><Markdown text={dl.markdown} /></div>}
           </section>
