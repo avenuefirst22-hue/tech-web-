@@ -26,3 +26,8 @@ a.mini { text-decoration: none; }
 .panel-body button.danger:hover { background: rgba(229,88,79,.24); }
 .panel-body button.primary.wide { padding: 10px 14px; }
 .pick-actions { display: flex; gap: 6px; margin: 0 0 8px; }
+.meet-tools { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.meet-tools .mini.on { border-color: var(--gold); color: var(--gold); }
+.selfview { margin: 0 0 10px; display: flex; flex-direction: column; gap: 4px; }
+.selfview video { width: 100%; max-height: 170px; object-fit: cover; border-radius: 12px; background: #000; transform: scaleX(-1); border: 1px solid var(--line); }
+.msg.system { align-self: center; background: transparent; border: 1px dashed var(--line); color: var(--muted, #9aa); font-size: 12px; }
