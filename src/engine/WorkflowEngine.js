@@ -17,6 +17,7 @@ import { agentById, roomById, locationPoint } from './layout.js';
 import { travelMs } from './navigation.js';
 import { serviceById, actorIdsFor, participantIdsFor } from './resolve.js';
 import { buildDeliverable, formatDocNo, revLetter } from './documents.js';
+import { mentionedAgents } from './addressing.js';
 
 const byId = (list) => Object.fromEntries(list.map((x) => [x.id, x]));
 const clientById = byId(clients);
@@ -147,7 +148,7 @@ export class WorkflowEngine {
   /** The supervisor picks agents; they walk to the boardroom. Returns {ok, message}. */
   startMeeting({ agentIds, topic }) {
     if (this.state.meeting) return { ok: false, message: 'هناك اجتماع جارٍ بالفعل — أنهِه أولاً.' };
-    const ids = [...new Set(agentIds)].filter((id) => agentById[id] && this.isFree(id)).slice(0, 6);
+    const ids = [...new Set(agentIds)].filter((id) => agentById[id] && this.isFree(id));
     if (!ids.length) return { ok: false, message: 'اختر وكيلاً واحداً على الأقل (غير مشغول بمهمة).' };
     const meeting = { id: Date.now(), topic: (topic || '').trim() || 'اجتماع تنسيقي', agentIds: ids, messages: [], thinking: false };
     this.set({ meeting });
@@ -157,20 +158,28 @@ export class WorkflowEngine {
     return { ok: true, message: 'الوكلاء في طريقهم إلى قاعة الاجتماعات.' };
   }
 
-  /** The supervisor speaks; every participant answers (in parallel). */
+  /** The supervisor speaks. If the message names someone present, only they answer; otherwise everyone present does (in parallel). */
   async meetingSay(text) {
     const m0 = this.state.meeting;
     if (!m0 || m0.thinking || !text.trim()) return;
     const add = (msg) => { const m = this.state.meeting; if (m && m.id === m0.id) this.set({ meeting: { ...m, messages: [...m.messages, msg] } }); };
     add({ role: 'user', text: text.trim(), ts: Date.now() });
+    // If the supervisor names someone, only they answer; otherwise everyone present does.
+    const named = mentionedAgents(text);
+    const present = named.filter((id) => m0.agentIds.includes(id));
+    if (named.length && !present.length) {
+      add({ role: 'system', text: `${named.map((id) => agentById[id].short).join('، ')} ليس في الاجتماع. أضِفه بإنهاء الاجتماع وبدء اجتماع جديد، أو خاطب أحد الحاضرين.`, ts: Date.now() });
+      return;
+    }
+    const targets = present.length ? present : m0.agentIds;
     this.set({ meeting: { ...this.state.meeting, thinking: true } });
-    const history = this.state.meeting.messages.map((x) => ({ role: x.role === 'user' ? 'user' : 'agent', text: x.agentId ? `${agentById[x.agentId].short}: ${x.text}` : x.text }));
-    await Promise.all(m0.agentIds.map(async (id) => {
+    const history = this.state.meeting.messages.filter((x) => x.role !== 'system').map((x) => ({ role: x.role === 'user' ? 'user' : 'agent', text: x.agentId ? `${agentById[x.agentId].short}: ${x.text}` : x.text }));
+    await Promise.all(targets.map(async (id) => {
       let reply;
       try {
         reply = await this.executor.reply({
           agent: agentById[id], task: null, history,
-          message: `[اجتماع «${m0.topic}» بحضور ${m0.agentIds.map((a) => agentById[a].short).join('، ')}] ${text.trim()}`,
+          message: `[اجتماع «${m0.topic}» بحضور ${m0.agentIds.map((a) => agentById[a].short).join('، ')}${present.length ? `؛ المشرف يخاطبك أنت تحديداً` : ''}] ${text.trim()}`,
         });
       } catch { reply = 'تعذر الرد الآن.'; }
       add({ role: 'agent', agentId: id, text: reply, ts: Date.now() });
