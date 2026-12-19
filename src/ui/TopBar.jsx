@@ -13,7 +13,7 @@ export function LogoMark() {
   );
 }
 
-export default function TopBar({ state, onNew, onResetView }) {
+export default function TopBar({ state, onNew, onMeeting, onResetView }) {
   return (
     <header className="topbar">
       <div className="brand">
@@ -25,7 +25,7 @@ export default function TopBar({ state, onNew, onResetView }) {
       </div>
 
       {state.simulated ? (
-        <div className="sim-badge" title="الوكلاء والمخرجات في هذا العرض محاكاة بيانات خيالية">
+        <div className="sim-badge" title="الوكلاء والمخرجات في هذا العرض محاكاة ببيانات خيالية">
           <i /> <span dir="ltr">DEMO · SIMULATED</span> <small>{t.simBadge}</small>
         </div>
       ) : <div className="sim-badge live" title="المراحل التحليلية تعمل على نماذج حقيقية عبر الخادم؛ المراحل الإدارية بنص جاهز"><i /> <span dir="ltr">LIVE · {state.liveLabel}</span> <small>وكلاء حقيقيون</small></div>}
@@ -38,6 +38,7 @@ export default function TopBar({ state, onNew, onResetView }) {
             <button key={s} className={state.speed === s ? 'on' : ''} onClick={() => engine.setSpeed(s)}><span dir="ltr">{s}×</span></button>
           ))}
         </div>
+        <button className={state.meeting ? 'on' : 'ghost'} onClick={onMeeting}>👥 {state.meeting ? 'الاجتماع الجاري' : 'اجتماع'}</button>
         <button className="primary" onClick={() => onNew()}>＋ طلب جديد</button>
         {supabase && <button className="ghost" onClick={signOut} title="تسجيل الخروج">خروج</button>}
       </div>

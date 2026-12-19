@@ -6,13 +6,14 @@ import LeftPanel from './ui/LeftPanel.jsx';
 import Feed from './ui/Feed.jsx';
 import AgentCard from './ui/AgentCard.jsx';
 import TaskDetail from './ui/TaskDetail.jsx';
+import MeetingPanel from './ui/MeetingPanel.jsx';
 import NewRequestModal from './ui/NewRequestModal.jsx';
 
 export default function App() {
   const state = useEngineState();
   const sceneRef = useRef(null);
   const [tab, setTab] = useState('agents');
-  const [selection, setSelection] = useState(null); // {kind:'agent'|'task', id}
+  const [selection, setSelection] = useState(null); // {kind:'agent'|'task'|'meeting', id}
   const [modal, setModal] = useState(null);         // null | { serviceId? }
   const [toastMsg, setToastMsg] = useState(null);
 
@@ -41,7 +42,7 @@ export default function App() {
   // Physical px covered by panels (RTL: tabs panel is on the right, detail panel on the left).
   const insets = {
     right: window.innerWidth > 1100 ? 352 : 302,
-    left: selection ? (selection.kind === 'task' ? 440 : 392) : 0,
+    left: selection ? (selection.kind === 'task' ? 440 : 392) : 0, // agent / meeting panels are 392 wide
     top: 72, bottom: 200,
   };
 
@@ -53,11 +54,14 @@ export default function App() {
         selectedAgent={selection?.kind === 'agent' ? selection.id : null}
         onSelectAgent={(id) => { setSelection({ kind: 'agent', id }); setTab('agents'); }}
       />
-      <TopBar state={state} onNew={(preset) => setModal(preset || {})} onResetView={() => sceneRef.current?.resetView()} />
+      <TopBar state={state} onNew={(preset) => setModal(preset || {})} onMeeting={() => setSelection({ kind: 'meeting' })} onResetView={() => sceneRef.current?.resetView()} />
       <LeftPanel state={state} tab={tab} setTab={setTab} selection={selection} onSelect={select} onNew={() => setModal({})} />
 
       {selection?.kind === 'agent' && (
-        <AgentCard agentId={selection.id} state={state} toast={toast} onClose={() => setSelection(null)} onAssign={(serviceId) => setModal({ serviceId })} />
+        <AgentCard agentId={selection.id} state={state} toast={toast} onClose={() => setSelection(null)} onAssign={(serviceId) => setModal({ serviceId })} onMeet={(id) => setSelection({ kind: 'meeting', preselect: id })} />
+      )}
+      {selection?.kind === 'meeting' && (
+        <MeetingPanel key={selection.preselect || 'm'} state={state} preselect={selection.preselect} toast={toast} onClose={() => setSelection(null)} />
       )}
       {selection?.kind === 'task' && (
         <TaskDetail taskId={selection.id} state={state} toast={toast} onClose={() => setSelection(null)} />

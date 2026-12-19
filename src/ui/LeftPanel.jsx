@@ -82,6 +82,7 @@ function DocumentsTab({ state, onSelect }) {
               <small>{d.title}</small>
               <div className="row-top"><small>Rev <Code>{d.rev}</Code> · {d.project}</small>
                 {dl && <button className="mini" onClick={(e) => { e.stopPropagation(); downloadDeliverable(dl); }}>⬇ تنزيل</button>}
+                {d.url && <a className="mini" href={d.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>فتح الملف</a>}
               </div>
             </div>
           );

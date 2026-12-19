@@ -6,6 +6,8 @@ import { stages } from '../config/workflow.js';
 import { AgentDot, StatusPill, Code } from './common.jsx';
 import { fmtTime } from '../i18n/ar.js';
 import { agents } from '../config/agents.js';
+import VoiceRecorder from './VoiceRecorder.jsx';
+import { transcribe } from '../lib/media.js';
 
 const stageName = Object.fromEntries(stages.map((s) => [s.id, s.name]));
 
@@ -22,7 +24,14 @@ function Chat({ agent, state }) {
         {msgs.map((m, i) => <div key={i} className={`msg ${m.role}`}>{m.text}<time dir="ltr">{fmtTime(m.ts)}</time></div>)}
         <div ref={end} />
       </div>
-      <form onSubmit={send}><input value={text} onChange={(e) => setText(e.target.value)} placeholder="اكتب رسالة…" /><button className="primary">إرسال</button></form>
+      <form onSubmit={send}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="اكتب رسالة…" />
+        <VoiceRecorder compact onRecorded={async (att) => {
+          if (state.simulated) { setText((t) => t || 'تحويل الصوت إلى نص يحتاج الوكلاء الحقيقيين'); return; }
+          try { const said = (await transcribe(att)).trim(); setText((t) => `${t} ${said}`.trim()); } catch { setText((t) => t || 'تعذر تفريغ الصوت'); }
+        }} />
+        <button className="primary">إرسال</button>
+      </form>
     </div>
   );
 }
@@ -46,7 +55,7 @@ function History({ agent, state }) {
   return <ul className="hist">{rows.map((a) => <li key={a.id}><time dir="ltr">{fmtTime(a.ts)}</time><span>{a.text}</span></li>)}</ul>;
 }
 
-export default function AgentCard({ agentId, state, onClose, onAssign, toast }) {
+export default function AgentCard({ agentId, state, onClose, onAssign, onMeet, toast }) {
   const agent = agents.find((a) => a.id === agentId);
   const s = state.agents[agentId];
   const [view, setView] = useState(null);
@@ -72,6 +81,7 @@ export default function AgentCard({ agentId, state, onClose, onAssign, toast }) 
           <button onClick={() => { const r = engine.requestReview(agentId); toast(r.message, r.ok ? 'ok' : 'warn'); }}>🔍 طلب مراجعة</button>
           <button className={view === 'work' ? 'on' : ''} onClick={() => setView(view === 'work' ? null : 'work')}>📄 عرض العمل</button>
           <button className={view === 'history' ? 'on' : ''} onClick={() => setView(view === 'history' ? null : 'history')}>🕘 سجل المهام</button>
+          <button onClick={() => onMeet(agentId)}>👥 اجتماع معه</button>
         </div>
 
         {view === 'chat' && <Chat agent={agent} state={state} />}

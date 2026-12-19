@@ -4,6 +4,9 @@ import { previewWorkflow, involvedAgents } from '../engine/resolve.js';
 import { services } from '../config/services.js';
 import { clients, projects, priorities } from '../config/demo.js';
 import { AgentDot, Code } from './common.jsx';
+import { useEngineState } from './useEngine.js';
+import VoiceRecorder from './VoiceRecorder.jsx';
+import { makeAttachment, sendableSize, transcribe, fmtSize, LIMITS } from '../lib/media.js';
 
 const samples = {
   'drawing-review': 'مراجعة مخططات الأدوار المتكررة (معماري/إنشائي/MEP) للإصدار الأخير قبل الاعتماد للتنفيذ، مع التركيز على التعارضات عند فتحات المصاعد.',
@@ -17,7 +20,10 @@ export default function NewRequestModal({ preset, onClose, onCreated }) {
   const [serviceId, setServiceId] = useState(preset?.serviceId || services[0].id);
   const [priority, setPriority] = useState('normal');
   const [description, setDescription] = useState('');
-  const [files, setFiles] = useState([]);
+  const [atts, setAtts] = useState([]);       // images, PDFs, other files and voice notes
+  const [msg, setMsg] = useState('');
+  const [busyId, setBusyId] = useState(null);   // voice note being transcribed
+  const live = !useEngineState().simulated;
 
   const service = services.find((s) => s.id === serviceId);
   const project = projects.find((p) => p.id === projectId);
@@ -29,8 +35,30 @@ export default function NewRequestModal({ preset, onClose, onCreated }) {
   const submit = (e) => {
     e.preventDefault();
     if (!valid) return;
-    const id = engine.createTask({ clientId, projectId, serviceId, priority, description: description.trim(), documents: files });
+    const id = engine.createTask({ clientId, projectId, serviceId, priority, description: description.trim(), documents: atts.map((a) => a.name), attachments: atts });
     onCreated(id);
+  };
+
+  const addFiles = async (list) => {
+    setMsg('');
+    const next = [];
+    for (const f of list) next.push(await makeAttachment(f));
+    const all = [...atts, ...next];
+    if (sendableSize(all) > LIMITS.sendableBytes) {
+      setMsg('حجم الصور وملفات PDF يتجاوز 3 ميجابايت. أُضيفت للطلب لكن لن تُرسل للنموذج كلها.');
+    }
+    setAtts(all);
+  };
+  const remove = (id) => setAtts(atts.filter((a) => a.id !== id));
+  const toText = async (a) => {
+    setBusyId(a.id); setMsg('');
+    try {
+      const text = (await transcribe(a)).trim();
+      if (!text) throw new Error('لم يُفهم أي كلام في المقطع.');
+      setAtts((cur) => cur.map((x) => (x.id === a.id ? { ...x, transcript: text } : x)));
+      setDescription((d) => (d.trim() ? `${d.trim()}\n${text}` : text));
+    } catch (e) { setMsg(`تعذر التفريغ النصي: ${e.message}`); }
+    setBusyId(null);
   };
 
   return (
@@ -65,11 +93,34 @@ export default function NewRequestModal({ preset, onClose, onCreated }) {
               <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="اشرح المطلوب بإيجاز…" />
               <button type="button" className="link-btn" onClick={() => setDescription(samples[serviceId] || '')}>تعبئة مثال تجريبي</button>
             </label>
-            <label>المستندات
-              <input type="file" multiple onChange={(e) => setFiles([...e.target.files].map((f) => f.name))} />
-              <small className="muted">في العرض التجريبي تُسجَّل أسماء الملفات فقط ولا تُرفع.</small>
-              {files.length > 0 && <ul className="chips">{files.map((f) => <li key={f}>{f}</li>)}</ul>}
-            </label>
+            <div className="field">المرفقات (صور · PDF · ملاحظات صوتية)
+              <input type="file" multiple accept="image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.dwg" onChange={(e) => { addFiles([...e.target.files]); e.target.value = ''; }} />
+              <VoiceRecorder onRecorded={(a) => setAtts((cur) => [...cur, a])} />
+              <small className="muted">
+                {live ? 'الصور وملفات PDF (حتى 3 ميجابايت) تُرسل للنموذج ليقرأها، والملاحظة الصوتية يمكن تفريغها نصاً.'
+                  : 'وضع المحاكاة: الملفات تُحفظ في المتصفح فقط ولا يقرؤها أي نموذج.'}
+              </small>
+              {msg && <small className="voice-err">{msg}</small>}
+              {atts.length > 0 && (
+                <ul className="atts">
+                  {atts.map((a) => (
+                    <li key={a.id}>
+                      {a.kind === 'image' && <img src={a.url} alt="" />}
+                      <div className="att-main">
+                        <b>{a.kind === 'pdf' ? '📕 ' : a.kind === 'audio' ? '🎙 ' : a.kind === 'image' ? '🖼 ' : '📎 '}{a.name}</b>
+                        <small>{fmtSize(a.size)}{a.seconds ? ` · ${a.seconds} ث` : ''}</small>
+                        {a.kind === 'audio' && <audio controls src={a.url} />}
+                        {a.kind === 'audio' && live && !a.transcript && (
+                          <button type="button" className="link-btn" disabled={busyId === a.id} onClick={() => toText(a)}>{busyId === a.id ? 'جارٍ التفريغ…' : 'تفريغ نصي وإضافته للوصف'}</button>
+                        )}
+                        {a.transcript && <small className="muted">تم التفريغ: {a.transcript}</small>}
+                      </div>
+                      <button type="button" className="x" onClick={() => remove(a.id)} aria-label="حذف المرفق">✕</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
 
           <aside className="preview">
@@ -90,7 +141,7 @@ export default function NewRequestModal({ preset, onClose, onCreated }) {
           </aside>
         </div>
         <footer>
-          <span className="muted small">⚠ تجريبي · محاكاة — لا تُستدعى نماذج حقيقية</span>
+          <span className="muted small">{live ? '⚠ وكلاء حقيقيون — المخرجات تحتاج اعتمادك' : '⚠ تجريبي · محاكاة — لا تُستدعى نماذج حقيقية'}</span>
           <button type="button" className="ghost" onClick={onClose}>إلغاء</button>
           <button className="primary" disabled={!valid}>إرسال الطلب</button>
         </footer>
