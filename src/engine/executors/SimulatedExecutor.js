@@ -23,7 +23,17 @@ export class SimulatedExecutor extends Executor {
       ctx.say(resolve(l.who), l.text);
       await ctx.wait(slice);
     }
-    return { summary: res.summary, output: res.output };
+    return { summary: res.summary, output: res.output, requests: res.requests || [], source: 'simulated' };
+  }
+
+  /** Canned agent-to-agent answer. Conflicts are never "resolved" by a simulation — they go to the supervisor. */
+  async answer({ req, ctx }) {
+    if (ctx?.wait) await ctx.wait(1200);
+    const conflict = req.kind === 'conflict';
+    return {
+      answer: conflict ? 'التعارض يحتاج قراراً تنسيقياً بين التخصصين؛ أُحيله إلى المشرف الفني. (رد محاكى)' : 'تم التحقق من النقطة المذكورة ولا مانع منها من جهتي. (رد محاكى — لم يُستدعَ نموذج حقيقي)',
+      resolved: !conflict, followUp: '', source: 'simulated',
+    };
   }
 
   async reply({ agent, message, task }) {

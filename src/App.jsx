@@ -13,7 +13,7 @@ export default function App() {
   const state = useEngineState();
   const sceneRef = useRef(null);
   const [tab, setTab] = useState('agents');
-  const [selection, setSelection] = useState(null); // {kind:'agent'|'task'|'meeting', id}
+  const [selection, setSelection] = useState(null); // {kind:'agent'|'task', id}
   const [modal, setModal] = useState(null);         // null | { serviceId? }
   const [toastMsg, setToastMsg] = useState(null);
 

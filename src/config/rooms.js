@@ -1,8 +1,10 @@
+// ─────────────────────────────────────────────────────────────
 // Rooms. Positions are world units on the XZ plane (x → east, z → south).
 // Rooms that sit side by side (gap ≤ 2.5 units) are automatically joined by
 // a doorway at the shared boundary — avatars path through those doors.
 //   position: centre of the room   size: { w: width(x), d: depth(z) }
 //   kind: 'office' | 'boardroom' | 'command'  (drives furniture in the scene)
+// ─────────────────────────────────────────────────────────────
 
 export const rooms = [
   // Row 0 (north)
