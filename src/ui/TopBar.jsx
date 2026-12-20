@@ -25,10 +25,14 @@ export default function TopBar({ state, onNew, onMeeting, onResetView }) {
       </div>
 
       {state.simulated ? (
-        <div className="sim-badge" title="الوكلاء والمخرجات في هذا العرض محاكاة ببيانات خيالية">
+        <div className="sim-badge" title="الوكلاء والمخرجات في هذا العرض محاكاة بيانات خيالية">
           <i /> <span dir="ltr">DEMO · SIMULATED</span> <small>{t.simBadge}</small>
         </div>
-      ) : <div className="sim-badge live" title="المراحل التحليلية تعمل على نماذج حقيقية عبر الخادم؛ المراحل الإدارية بنص جاهز"><i /> <span dir="ltr">LIVE · {state.liveLabel}</span> <small>وكلاء حقيقيون</small></div>}
+      ) : (
+        <div className="sim-badge live" title={`المراحل التحليلية تعمل على نماذج حقيقية عبر الخادم (${(state.liveProviders || []).join(' + ')})؛ المراحل الإدارية بنص جاهز، وأي مرحلة تفشل تُستبدل بنص محاكى موسوم بوضوح`}>
+          <i /> <span dir="ltr">LIVE · {state.liveLabel || 'AI AGENT'}</span> <small dir="ltr">{(state.liveProviders || []).join(' + ')}</small>
+        </div>
+      )}
 
       <div className="top-actions">
         <button className="ghost" onClick={onResetView} title="إعادة ضبط الكاميرا">⌖ الكاميرا</button>
