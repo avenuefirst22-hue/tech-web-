@@ -1,5 +1,7 @@
+// ─────────────────────────────────────────────────────────────
 // FICTIONAL demo data: clients, projects, and a seeded document library.
 // Replace with real data (later: loaded from Supabase).
+// ─────────────────────────────────────────────────────────────
 
 export const clients = [
   { id: 'c1', name: 'شركة الأفق للتطوير العقاري' },

@@ -1,14 +1,28 @@
 // ─────────────────────────────────────────────────────────────
-// Backend logic for real agents. Runs in Node only (Vite dev middleware
-// locally, Vercel functions in production). The API key lives HERE, never
-// in the browser. The client sends ids + facts; this file builds the prompt
-// from the same config files the UI uses.
+// Backend logic for real agents. Node only (Vite dev middleware locally,
+// Vercel functions in production). API keys live HERE, never in the browser.
+// The browser sends ids + facts; this file rebuilds everything that matters
+// from the same config files the UI uses, and does NOT trust the client for:
+//   * which capability an agent is exercising (derived from workflow + service),
+//   * which documents had readable content (derived from what actually arrived),
+//   * which provider/model runs (derived from agent config + env).
+//
+// ops:  step | chat | collab | transcribe
+// Providers: openai (default for every agent) and anthropic (opt-in per agent
+// via agent.provider, or globally via AGENT_PROVIDER_OVERRIDE=anthropic).
 // ─────────────────────────────────────────────────────────────
 import { agents } from '../src/config/agents.js';
 import { services } from '../src/config/services.js';
 import { clients, projects, priorities } from '../src/config/demo.js';
 import { stages } from '../src/config/workflow.js';
-import { brand } from '../src/config/brand.js';
+import { canPerform, capabilityFor } from '../src/agents/permissions.js';
+import { capabilities } from '../src/agents/capabilities.js';
+import { REPORT_SCHEMA, ANSWER_SCHEMA, buildManifest, normalizeReport, renderReport } from '../src/engine/report.js';
+import { loadAgent, validateInstructions } from './agentLoader.js';
+import { systemPrompt, stagePrompt, answerPrompt } from './prompt.js';
+import * as openai from './providers/openai.js';
+import * as anthropic from './providers/anthropic.js';
+import { ProviderError, acceptFiles, clip, scrub } from './providers/common.js';
 
 const agentById = Object.fromEntries(agents.map((a) => [a.id, a]));
 const serviceById = Object.fromEntries(services.map((s) => [s.id, s]));
@@ -17,140 +31,138 @@ const clientById = Object.fromEntries(clients.map((c) => [c.id, c]));
 const priorityById = Object.fromEntries(priorities.map((p) => [p.id, p]));
 const stageById = Object.fromEntries(stages.map((s) => [s.id, s]));
 
-// Live agents are reported available only to an authorised caller, so everyone
-// else (not signed in, not an approved supervisor) just sees simulated mode.
-export const health = (env, auth = { ok: true }) => ({ openai: !!env.OPENAI_API_KEY && auth.ok, anthropic: false });
+export const PROVIDERS = { openai, anthropic };
 
-// What each stage should produce. The model only sees the request text and
-// document METADATA (names/codes) — not file contents — so it must not
-// invent findings about drawings it has not seen.
-const GUIDE = {
-  scope: 'حدّد نطاق العمل بنقاط واضحة، وما المطلوب توفيره من معلومات إضافية، وربطه بمعايير القبول.',
-  governance: 'نفّذ فحص بوابة الحوكمة: اكتمال المعلومات والمرفقات والصلاحيات، وأي نواقص أو مخاطر تمنع البدء. قرّر: اجتياز أو اجتياز مشروط أو عدم اجتياز.',
-  execution: 'نفّذ المراجعة التخصصية الأولية ضمن اختصاصك. المتاح لك وصف الطلب وأسماء الوثائق فقط (إلا إذا أُرفقت الصور/الملفات فاقرأها واذكر ما تراه فيها فعلاً): قدّم قائمة فحوص ومخاطر محتملة وما يجب التحقق منه على الوثائق، مصنّفة (عالية/متوسطة/منخفضة) مع الإجراء المطلوب. اذكر الافتراضات صراحةً.',
-  collaboration: 'قدّم ملاحظات تخصصك على عمل الوكيل الرئيسي: نقاط التعارض أو الاعتماد المتبادل المحتملة مع تخصصك وما تحتاجه منه.',
-  review: 'راجع مخرجات المراحل السابقة مقابل معايير القبول. اذكر الملاحظات مصنّفة (جوهرية/ثانوية) مع الإجراء المطلوب، وما إذا كان المخرج جاهزاً.',
-  revision: 'عالج ملاحظات المراجعة الفنية (أو ملاحظة المشرف الفني إن وُجدت) واذكر ما تغيّر في المخرج.',
-  compliance: 'افحص مطابقة المخرج للمراجع المعيارية ومعايير القبول: البنود المستوفاة والنواقص، والتوصية النهائية للمشرف.',
-};
-
-const SCHEMA = {
-  name: 'stage_result',
-  strict: true,
-  schema: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['summary', 'output', 'speech'],
-    properties: {
-      summary: { type: 'string', description: 'سطر واحد (حتى 120 حرفاً) يلخص النتيجة' },
-      output: { type: 'string', description: 'نص Markdown مختصر (حتى 220 كلمة)' },
-      speech: { type: 'string', description: 'جملة قصيرة (حتى 80 حرفاً) تظهر كفقاعة كلام' },
-    },
-  },
-};
-
-const clip = (s, n) => (s && s.length > n ? s.slice(0, n) + '…' : s || '');
-
-function systemPrompt(agent) {
-  return [
-    `أنت «${agent.name}» (${agent.title}) في المكتب الفني لشركة ${brand.company} للتطوير العقاري.`,
-    `مسؤولياتك: ${agent.responsibilities.join('؛ ')}.`,
-    agent.instructions && !agent.instructions.startsWith('TODO') ? `تعليمات المكتب: ${agent.instructions}` : '',
-    'اكتب بالعربية الفصحى المهنية المختصرة. أنت مساعد للمهندس المشرف ولست صاحب القرار النهائي.',
-    'قاعدة صارمة: لا تختلق أرقام لوحات أو أبعاداً أو نتائج اختبارات أو بنوداً من العقد لم تُعطَ لك. إن لم تتوفر معلومة فاذكر أنها تحتاج تحققاً.',
-    'أعد JSON فقط وفق المخطط المطلوب.',
-  ].filter(Boolean).join('\n');
+/** Which provider runs this agent: explicit request > global override > the agent's own setting. */
+export function providerName(agent, env, requested) {
+  if (requested && PROVIDERS[requested]) return requested;
+  if (env.AGENT_PROVIDER_OVERRIDE && PROVIDERS[env.AGENT_PROVIDER_OVERRIDE]) return env.AGENT_PROVIDER_OVERRIDE;
+  return PROVIDERS[agent.provider] ? agent.provider : 'openai';
 }
 
-function userPrompt(b) {
-  const service = serviceById[b.serviceId];
-  const project = projectById[b.projectId];
-  const client = clientById[project.clientId];
-  const stage = stageById[b.stageId];
-  const prev = Object.entries(b.previous || {})
-    .filter(([, v]) => v && (v.summary || v.output))
-    .map(([k, v]) => `• ${stageById[k]?.name || k}: ${clip(v.summary, 200)}\n${clip(v.output, 900)}`)
-    .join('\n');
-  const excerpts = (Array.isArray(b.excerpts) ? b.excerpts : []).slice(0, 4)
-    .map((e) => `--- ${clip(String(e?.name || 'ملف'), 80)} ---\n${clip(String(e?.text || ''), 4000)}`).join('\n');
-  const docs = (b.documents || []).map((d) => `- ${d.code ? d.code + ' ' : ''}${d.title}${d.type ? ` (${d.type})` : ''}`).join('\n');
-  const guide = b.stageId === 'revision' && b.supervisorNote
-    ? `${GUIDE.revision}\nملاحظة المشرف الفني: «${clip(b.supervisorNote, 400)}»`
-    : GUIDE[b.stageId] || `نفّذ مرحلة «${stage?.name}».`;
-  return [
-    `المرحلة الحالية: ${stage?.name}`,
-    `المطلوب منك: ${guide}`,
-    '',
-    `العميل: ${client.name}`,
-    `المشروع: ${project.name} (${project.code})`,
-    `الخدمة: ${service.name} — المخرج: ${service.deliverable}`,
-    `الأولوية: ${priorityById[b.priority]?.name || 'عادية'}`,
-    `وصف الطلب: ${clip(b.description, 1200)}`,
-    '',
-    `معايير القبول:\n${service.acceptance.map((a) => `- ${a}`).join('\n')}`,
-    `المراجع المعيارية (مبدئية): ${service.standards.join('، ')}`,
-    docs ? `\nالوثائق المتاحة${b.files?.length ? ' (الملفات المرفقة بالصور/PDF مرفقة مع هذه الرسالة لتقرأها)' : ' (أسماء فقط)'}:\n${docs}` : '\nلا توجد وثائق مرفقة.',
-    excerpts ? `\nمحتوى الملفات المستوردة (Word/Excel/CAD) — نصوص مستخرجة آلياً قد تكون ناقصة:\n${excerpts}` : '',
-    prev ? `\nمخرجات المراحل السابقة:\n${prev}` : '',
-  ].join('\n');
+let problemsCache = null;
+const instructionProblems = () => (problemsCache ||= validateInstructions(agents));
+
+/**
+ * What the browser may rely on. Live agents are reported only to an
+ * authorised caller, and ONLY while every agent's instruction file is valid
+ * (live execution is never switched on with a half-finished configuration).
+ */
+export function health(env, auth = { ok: true }) {
+  const problems = instructionProblems();
+  const ok = auth.ok && problems.length === 0;
+  const map = Object.fromEntries(agents.map((a) => {
+    const p = providerName(a, env);
+    return [a.id, ok && PROVIDERS[p].configured(env) ? p : null];
+  }));
+  const active = [...new Set(Object.values(map).filter(Boolean))];
+  return {
+    openai: ok && openai.configured(env), anthropic: ok && anthropic.configured(env),
+    live: active.length > 0, providers: active, agents: map,
+    configProblems: problems.map((p) => `${p.agentId}: ${p.message}`),
+  };
 }
 
-function modelFor(agent, env) {
-  if (agent.model) return agent.model;
-  return agent.tier === 'strong' ? env.OPENAI_MODEL_STRONG || 'gpt-4.1' : env.OPENAI_MODEL_FAST || 'gpt-4.1-mini';
+/** Run one provider call with the agent's provider/model; returns { text, usage, model, provider }. */
+async function run(agent, env, args, deps, requested) {
+  const name = providerName(agent, env, requested);
+  const prov = PROVIDERS[name];
+  if (!prov.configured(env)) throw new ProviderError('config', `المزوّد «${name}» غير مُهيّأ على الخادم`);
+  const model = prov.modelFor(agent, env);
+  if (!model) throw new ProviderError('config', `لم يُحدَّد نموذج للمزوّد «${name}»`);
+  return prov.call({ env, model, ...args }, deps[name] || deps);
 }
 
-async function callOpenAI(env, model, messages, schema) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 60000);
-  try {
-    const res = await fetch(`${env.OPENAI_BASE_URL || 'https://api.openai.com/v1'}/chat/completions`, {
-      method: 'POST',
-      signal: ctrl.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.OPENAI_API_KEY}` },
-      body: JSON.stringify({
-        model, messages, temperature: 0.3, max_tokens: 900,
-        ...(schema ? { response_format: { type: 'json_schema', json_schema: schema } } : {}),
-      }),
-    });
-    if (!res.ok) {
-      const t = await res.text();
-      throw new Error(`OpenAI ${res.status}: ${clip(t.replace(/sk-[A-Za-z0-9_-]+/g, '[key]'), 200)}`);
-    }
-    const data = await res.json();
-    return data.choices?.[0]?.message?.content || '';
-  } finally {
-    clearTimeout(timer);
+function parseJson(text) {
+  try { return JSON.parse(text); } catch {
+    throw new ProviderError('invalid-json', 'رد النموذج ليس JSON صالحاً', { recoverable: false });
   }
 }
 
-const IMAGE_MIME = /^data:image\/(png|jpe?g|webp|gif);base64,/i;
-const PDF_MIME = /^data:application\/pdf;base64,/i;
-const MAX_FILES = 3;
-const MAX_FILE_CHARS = 4.2e6; // total base64 characters (about 3 MB of files)
+const sanitizeExcerpts = (e) => (Array.isArray(e) ? e : []).slice(0, 8)
+  .map((x) => ({ name: clip(String(x?.name || ''), 120), text: clip(String(x?.text || ''), 4000) })).filter((x) => x.name);
 
-/** Text + the user's images/PDFs as OpenAI content parts. Anything malformed is dropped. */
-function withFiles(text, files) {
-  if (!Array.isArray(files) || !files.length) return text;
-  const parts = [{ type: 'text', text }];
-  let chars = 0;
-  for (const f of files.slice(0, MAX_FILES)) {
-    const data = typeof f?.data === 'string' ? f.data : '';
-    if (!data || chars + data.length > MAX_FILE_CHARS) continue;
-    if (IMAGE_MIME.test(data)) parts.push({ type: 'image_url', image_url: { url: data } });
-    else if (PDF_MIME.test(data)) parts.push({ type: 'file', file: { filename: clip(String(f.name || 'file.pdf'), 80), file_data: data } });
-    else continue;
-    chars += data.length;
-  }
-  return parts.length > 1 ? parts : text;
+/** One stage of a task → structured report. */
+async function step(body, env, deps) {
+  const agent = agentById[body.agentId];
+  const service = serviceById[body.serviceId];
+  const stage = stageById[body.stageId];
+  const project = projectById[body.projectId];
+  if (!agent || !service || !stage || !project) throw new ProviderError('bad-request', 'agent/service/stage/project غير معروف');
+
+  // Permission: derived HERE, never taken from the client.
+  const cap = capabilityFor(stage, service, agent.id);
+  const allowed = canPerform(agent, cap);
+  if (!allowed.ok) throw new ProviderError('forbidden', allowed.reason);
+
+  // Only agents that take part in this task may be called: fixed stage actors, the service's agents,
+  // or a discipline the Chief's plan pulled in because the request named it.
+  const takesPart = stage.actor?.agent === agent.id || [service.primary, ...service.supporting].includes(agent.id)
+    || (Array.isArray(body.plan?.disciplines) && body.plan.disciplines.some((d) => d?.agentId === agent.id));
+  if (!takesPart) throw new ProviderError('forbidden', `«${agent.name}» ليس مشاركاً في هذه المهمة`);
+
+  const loaded = loadAgent(agent);
+  const files = acceptFiles(body.files);
+  const excerpts = sanitizeExcerpts(body.excerpts);
+  const manifest = buildManifest({ documents: body.documents, files, excerpts });
+  const participants = [service.primary, ...service.supporting].filter((id) => id !== agent.id && agentById[id])
+    .map((id) => ({ id, name: agentById[id].short }));
+  const user = stagePrompt({ ...body, excerpts }, {
+    service, project, client: clientById[project.clientId], priority: priorityById[body.priority], stage,
+    manifest, filesAttached: files, participants, stagesById: stageById,
+  });
+
+  const r = await run(agent, env, {
+    system: systemPrompt(agent, loaded, 'report'), user, files, schema: REPORT_SCHEMA, schemaName: 'stage_report',
+  }, deps, body.provider);
+
+  const report = normalizeReport(parseJson(r.text), { manifest, selfId: agent.id });
+  return {
+    summary: report.summary, speech: report.speech || report.summary,
+    output: renderReport(report, { compact: true }),
+    report, requests: report.collaborationRequests,
+    usage: r.usage, model: r.model, provider: r.provider, attempts: r.attempts, capability: cap,
+  };
+}
+
+/** Agent-to-agent answer (the broker in the engine decides who may ask whom). */
+async function collab(body, env, deps) {
+  const to = agentById[body.agentId];
+  const from = agentById[body.from];
+  if (!to || !from || to.id === from.id) throw new ProviderError('bad-request', 'طرفا التعاون غير صالحين');
+  const allowed = canPerform(to, 'advisory-input');
+  if (!allowed.ok) throw new ProviderError('forbidden', allowed.reason);
+  const files = [];
+  const manifest = buildManifest({ documents: body.documents, files, excerpts: [] });
+  const user = answerPrompt(body, { from, to, task: clip(String(body.taskNote || ''), 300), manifest });
+  const r = await run(to, env, {
+    system: systemPrompt(to, loadAgent(to), 'answer'), user, schema: ANSWER_SCHEMA, schemaName: 'agent_answer', maxTokens: 900,
+  }, deps, body.provider);
+  const a = parseJson(r.text);
+  return {
+    answer: clip(String(a.answer || ''), 800), resolved: a.resolved === true,
+    followUp: clip(String(a.followUpQuestion || ''), 400), speech: clip(String(a.speech || ''), 90),
+    usage: r.usage, model: r.model, provider: r.provider,
+  };
+}
+
+async function chat(body, env, deps) {
+  const agent = agentById[body.agentId];
+  if (!agent) throw new ProviderError('bad-request', 'unknown agent');
+  const history = (body.history || []).slice(-8).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: clip(String(m.text || ''), 600) }));
+  const r = await run(agent, env, {
+    system: systemPrompt(agent, loadAgent(agent), 'chat') + (body.taskNote ? `\nالسياق: ${clip(String(body.taskNote), 200)}` : ''),
+    user: clip(String(body.message || ''), 800), history, maxTokens: 700,
+  }, deps, body.provider);
+  return { reply: r.text, usage: r.usage, model: r.model, provider: r.provider };
 }
 
 /** Voice note -> text (OpenAI transcription). body.audio is a data: URL. */
 async function transcribe(body, env) {
   const m = /^data:(audio\/[\w.+-]+)(?:;[^,]*)?;base64,(.+)$/s.exec(String(body.audio || ''));
-  if (!m) throw new Error('invalid audio');
+  if (!m) throw new ProviderError('bad-request', 'invalid audio');
   const bytes = Buffer.from(m[2], 'base64');
-  if (bytes.length > 3 * 1024 * 1024) throw new Error('audio too large');
+  if (bytes.length > 3 * 1024 * 1024) throw new ProviderError('bad-request', 'audio too large');
   const form = new FormData();
   form.append('file', new Blob([bytes], { type: m[1] }), clip(String(body.filename || 'voice.webm'), 60));
   form.append('model', env.OPENAI_MODEL_TRANSCRIBE || 'gpt-4o-mini-transcribe');
@@ -158,35 +170,31 @@ async function transcribe(body, env) {
   const res = await fetch(`${env.OPENAI_BASE_URL || 'https://api.openai.com/v1'}/audio/transcriptions`, {
     method: 'POST', headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` }, body: form, signal: AbortSignal.timeout(60000),
   });
-  if (!res.ok) throw new Error(`OpenAI ${res.status}: ${clip((await res.text()).replace(/sk-[A-Za-z0-9_-]+/g, '[key]'), 200)}`);
+  if (!res.ok) throw new ProviderError('server', `OpenAI ${res.status}: ${clip(scrub(await res.text()), 200)}`);
   return { text: String((await res.json()).text || '') };
 }
 
-/** body.op = 'step' | 'chat' | 'transcribe'. Returns a JSON-serialisable object or throws. */
-export async function handle(body, env) {
+/**
+ * body.op = 'step' | 'chat' | 'collab' | 'transcribe'.
+ * Returns a JSON-serialisable object, or throws (ProviderError carries code + recoverable).
+ * `deps` ({ openai:{fetchImpl,sleep}, anthropic:{createClient,sleep} }) exists for tests.
+ */
+export async function handle(body, env, deps = {}) {
   if (body.op === 'transcribe') {
-    if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not set');
+    if (!env.OPENAI_API_KEY) throw new ProviderError('config', 'OPENAI_API_KEY is not set');
     return transcribe(body, env);
   }
-  const agent = agentById[body.agentId];
-  if (!agent) throw new Error('unknown agent');
-  if (agent.provider !== 'openai') throw new Error(`provider "${agent.provider}" is not configured`);
-  if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not set');
-  const model = modelFor(agent, env);
-
-  if (body.op === 'chat') {
-    const text = await callOpenAI(env, model, [
-      { role: 'system', content: systemPrompt(agent).replace('أعد JSON فقط وفق المخطط المطلوب.', 'أجب بإيجاز في فقرة أو فقرتين.') + (body.taskNote ? `\nالسياق: ${body.taskNote}` : '') },
-      ...(body.history || []).slice(-8).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: clip(m.text, 600) })),
-      { role: 'user', content: clip(body.message, 800) },
-    ]);
-    return { reply: text, model };
-  }
-
-  const text = await callOpenAI(env, model, [
-    { role: 'system', content: systemPrompt(agent) },
-    { role: 'user', content: withFiles(userPrompt(body), body.files) },
-  ], SCHEMA);
-  const out = JSON.parse(text);
-  return { ...out, model };
+  if (body.op === 'chat') return chat(body, env, deps);
+  if (body.op === 'collab') return collab(body, env, deps);
+  if (body.op === 'step' || body.op === undefined) return step(body, env, deps);
+  throw new ProviderError('bad-request', `op غير معروف: ${body.op}`);
 }
+
+/** HTTP status + body for an error, shared by the dev middleware and the Vercel function. */
+export function errorResponse(e) {
+  const code = e?.code || 'unknown';
+  const status = { config: 503, auth: 502, forbidden: 403, 'bad-request': 400 }[code] || (e?.recoverable ? 503 : 500);
+  return { status, body: { error: scrub(e?.message || e), code, recoverable: !!e?.recoverable } };
+}
+
+export { capabilities };

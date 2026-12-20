@@ -8,6 +8,12 @@ import { fmtTime } from '../i18n/ar.js';
 import { agents } from '../config/agents.js';
 import VoiceRecorder from './VoiceRecorder.jsx';
 import { transcribe } from '../lib/media.js';
+import { capabilities } from '../agents/capabilities.js';
+import { tools } from '../agents/tools.js';
+import { knowledgeBases } from '../config/knowledge.js';
+
+const kbById = Object.fromEntries(knowledgeBases.map((k) => [k.id, k]));
+const STATUS_AR = { live: 'يعمل', planned: 'مخطَّط (غير مُنفَّذ)', empty: 'فارغة', partial: 'جزئية', ready: 'جاهزة' };
 
 const stageName = Object.fromEntries(stages.map((s) => [s.id, s.name]));
 
@@ -20,7 +26,7 @@ function Chat({ agent, state }) {
   return (
     <div className="chat">
       <div className="chat-log">
-        {!msgs.length && <p className="muted">ابدأ محادثة مع {agent.name}. (الردود محاكاة)</p>}
+        {!msgs.length && <p className="muted">ابدأ محادثة مع {agent.name}.{state.simulated ? ' (الردود محاكاة)' : ''}</p>}
         {msgs.map((m, i) => <div key={i} className={`msg ${m.role}`}>{m.text}<time dir="ltr">{fmtTime(m.ts)}</time></div>)}
         <div ref={end} />
       </div>
@@ -53,6 +59,34 @@ function History({ agent, state }) {
   const rows = state.activity.filter((a) => a.agentId === agent.id).slice(0, 30);
   if (!rows.length) return <p className="muted">لا يوجد سجل لهذا الوكيل بعد.</p>;
   return <ul className="hist">{rows.map((a) => <li key={a.id}><time dir="ltr">{fmtTime(a.ts)}</time><span>{a.text}</span></li>)}</ul>;
+}
+
+/** The agent's professional profile — read straight from src/agents/<agent>/agent.js. */
+function Profile({ agent }) {
+  const caps = (ids) => (ids || []).map((c) => capabilities[c] || c);
+  const Sec = ({ title, children, open }) => <details className="prof" open={open}><summary>{title}</summary>{children}</details>;
+  const List = ({ items }) => (items?.length ? <ul className="bul">{items.map((x) => <li key={x}>{x}</li>)}</ul> : <p className="muted small">—</p>);
+  return (
+    <div className="profile">
+      <Sec title="المهام المسموحة"><List items={caps(agent.allowedTasks)} /></Sec>
+      <Sec title="الممنوع عليه"><List items={caps(agent.restrictedTasks)} /><p className="muted small">لا أحد من الوكلاء يعتمد أو يوقّع أعمالاً هندسية؛ هذا للمشرف الفني وحده.</p></Sec>
+      <Sec title="المدخلات المطلوبة"><List items={agent.requiredInputs} /></Sec>
+      <Sec title="المخرجات المتوقعة"><List items={agent.expectedOutputs} /></Sec>
+      <Sec title="قائمة الفحص"><List items={agent.reviewChecklist} /></Sec>
+      <Sec title="قواعد التصعيد">
+        {agent.escalationRules?.length ? <ul className="bul">{agent.escalationRules.map((r) => <li key={r.when}><b>{r.when}</b> ← {r.to === 'supervisor' ? 'المشرف الفني' : r.to}: {r.action}</li>)}</ul> : <p className="muted small">—</p>}
+      </Sec>
+      <Sec title="الأدوات">
+        <ul className="bul">{(agent.availableTools || []).map((t) => <li key={t}>{tools[t]?.label || t} <span className={`tag ${tools[t]?.status}`}>{STATUS_AR[tools[t]?.status] || '—'}</span></li>)}</ul>
+      </Sec>
+      <Sec title="مصادر المعرفة">
+        <ul className="bul">{(agent.knowledgeSources || []).map((k) => <li key={k}>{kbById[k]?.name || k} <span className="tag planned">{STATUS_AR[kbById[k]?.status] || '—'}</span></li>)}</ul>
+        <p className="muted small">قواعد المعرفة فارغة حالياً؛ الوكيل لا يستشهد بكود أو مواصفة لم تُرفق له.</p>
+      </Sec>
+      {agent.futureSplit && <p className="muted small">ملاحظة: يجمع هذا الوكيل تخصصين (ميكانيكا وكهرباء) ومُجهَّز للفصل لاحقاً بموافقتك.</p>}
+      <p className="muted small">تعليماته في ملف: <code dir="ltr">src/agents/{agent.folder}/instructions.md</code> · المزوّد: <span dir="ltr">{agent.provider}</span></p>
+    </div>
+  );
 }
 
 export default function AgentCard({ agentId, state, onClose, onAssign, onMeet, toast }) {
@@ -92,8 +126,7 @@ export default function AgentCard({ agentId, state, onClose, onAssign, onMeet, t
           <>
             <h4>المسؤوليات</h4>
             <ul className="bul">{agent.responsibilities.map((r) => <li key={r}>{r}</li>)}</ul>
-            <h4>التعليمات (قابلة للتعديل)</h4>
-            <p className="muted small">{agent.instructions}</p>
+            <Profile agent={agent} />
           </>
         )}
       </div>

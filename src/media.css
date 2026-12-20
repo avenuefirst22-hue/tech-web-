@@ -33,3 +33,20 @@ a.mini { text-decoration: none; }
 .selfview video { width: 100%; max-height: 170px; object-fit: cover; border-radius: 12px; background: #000; transform: scaleX(-1); border: 1px solid var(--line); }
 .msg.system { align-self: center; background: transparent; border: 1px dashed var(--line); color: var(--muted, #9aa); font-size: 12px; }
 .export-row { align-items: center; flex-wrap: wrap; margin-top: 6px; }
+
+/* ── Phase 2: profile, plan, sources, collaboration ───────── */
+.prof { margin: 8px 0; border: 1px solid var(--line); border-radius: 10px; padding: 4px 10px; background: rgba(255,255,255,.02); }
+.prof > summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+.prof .bul { margin: 4px 0 8px; }
+.tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; margin-inline-start: 6px; border: 1px solid var(--line); color: var(--muted); }
+.tag.live { color: #6fd3a0; border-color: rgba(111,211,160,.5); }
+.tag.simulated, .tag.planned { color: #e6c981; border-color: rgba(230,201,129,.45); }
+.tag.fallback { color: #ff9a92; border-color: rgba(229,88,79,.55); }
+.escal { border: 1px solid rgba(229,88,79,.45); border-radius: 10px; padding: 4px 12px 8px; margin: 8px 0; background: rgba(229,88,79,.06); }
+.collab-log { list-style: none; margin: 4px 0 8px; padding: 0; }
+.collab-log li { padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.collab-log p { margin: 2px 0; font-size: 13px; }
+.collab-log .ans.ok { color: #6fd3a0; }
+.collab-log .ans.bad { color: #ff9a92; }
+.reports details { margin: 6px 0; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; }
+.reports summary { cursor: pointer; font-size: 13px; }

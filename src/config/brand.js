@@ -1,7 +1,9 @@
+// ─────────────────────────────────────────────────────────────
 // Brand & identity. PLACEHOLDER palette for "The First" (real estate).
 // Replace the hex values / names with the official brand kit.
 // Colors are exported to CSS custom properties at startup (see main.jsx),
 // and read by the 3D scene, so one edit re-skins the whole app.
+// ─────────────────────────────────────────────────────────────
 
 export const brand = {
   company: 'ذا فيرست',
