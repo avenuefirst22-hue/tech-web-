@@ -299,19 +299,21 @@ export function readDxf(src) {
   const L = String(src).replace(/\r/g, '').split('\n');
   if (!/^\s*0\s*$/.test(L[0] || '') && !/SECTION/.test(src.slice(0, 200))) throw new Error('هذا ليس DXF نصياً (يُدعم DXF بصيغة ASCII فقط).');
   const counts = {}, layers = new Set(), texts = [];
-  let type = '', cur = null;
+  let type = '', inTables = false, cur = null;
   const dec = (s) => s.replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/\\P/g, ' ').replace(/\{\\[^;}]*;|[{}]/g, '').replace(/\\[A-Za-z][^;]*;/g, '').trim();
   for (let i = 0; i + 1 < L.length; i += 2) {
     const code = L[i].trim(); const val = (L[i + 1] ?? '').trim();
     if (code === '0') {
       if (cur?.text) texts.push(dec(cur.text));
       cur = null; type = val;
+      if (val === 'SECTION') inTables = false;
       if (!['SECTION', 'ENDSEC', 'EOF', 'TABLE', 'ENDTAB', 'LAYER', 'LTYPE', 'STYLE', 'VPORT', 'UCS', 'APPID', 'VIEW', 'DIMSTYLE', 'BLOCK_RECORD'].includes(val)) counts[val] = (counts[val] || 0) + 1;
       if (['TEXT', 'MTEXT', 'ATTRIB', 'ATTDEF'].includes(val)) cur = { text: '' };
     } else if (code === '2' && type === 'LAYER') layers.add(val);
-    else if (cur && (code === '1' || code === '3')) cur.text += val;
+    else if (cur && (code === '1' || code === '3')) cur.text += code === '3' ? val : (cur.text ? '' : '') + val;
   }
   if (cur?.text) texts.push(dec(cur.text));
+  void inTables;
   const out = [];
   if (layers.size) out.push(`الطبقات (${layers.size}): ${[...layers].slice(0, 40).join('، ')}`);
   const cs = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, v]) => `${k}: ${v}`).join('، ');
@@ -321,6 +323,7 @@ export function readDxf(src) {
   else out.push('لا توجد نصوص مكتوبة في هذا الرسم.');
   return out.join('\n');
 }
+
 
 // ── other CAD formats: DWG (version only), STEP, IGES, STL ───
 const DWG_VERSIONS = { AC1006: 'R10', AC1009: 'R11/R12', AC1012: 'R13', AC1014: 'R14', AC1015: 'AutoCAD 2000', AC1018: 'AutoCAD 2004', AC1021: 'AutoCAD 2007', AC1024: 'AutoCAD 2010', AC1027: 'AutoCAD 2013', AC1032: 'AutoCAD 2018 وما بعده (2018–2027)' };

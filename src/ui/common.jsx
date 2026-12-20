@@ -11,7 +11,7 @@ export function StatusPill({ status }) {
 }
 
 export function TaskPill({ status }) {
-  const c = { running: brand.colors.info, awaiting_approval: brand.colors.warn, completed: brand.colors.ok, rejected: brand.colors.danger }[status];
+  const c = { running: brand.colors.info, awaiting_approval: brand.colors.warn, completed: brand.colors.ok, rejected: brand.colors.danger, blocked: brand.colors.warn, failed: brand.colors.danger, cancelled: brand.colors.muted || '#6f849d' }[status];
   return <span className="pill" style={{ '--c': c }}><i />{t.taskStatus[status]}</span>;
 }
 

@@ -13,7 +13,7 @@ export function LogoMark() {
   );
 }
 
-export default function TopBar({ state, onNew, onMeeting, onResetView }) {
+export default function TopBar({ state, onNew, onMeeting, onLibrary, onOps, onResetView }) {
   return (
     <header className="topbar">
       <div className="brand">
@@ -25,10 +25,14 @@ export default function TopBar({ state, onNew, onMeeting, onResetView }) {
       </div>
 
       {state.simulated ? (
-        <div className="sim-badge" title="الوكلاء والمخرجات في هذا العرض محاكاة ببيانات خيالية">
+        <div className="sim-badge" title="الوكلاء والمخرجات في هذا العرض محاكاة بيانات خيالية">
           <i /> <span dir="ltr">DEMO · SIMULATED</span> <small>{t.simBadge}</small>
         </div>
-      ) : <div className="sim-badge live" title="المراحل التحليلية تعمل على نماذج حقيقية عبر الخادم؛ المراحل الإدارية بنص جاهز"><i /> <span dir="ltr">LIVE · {state.liveLabel}</span> <small>وكلاء حقيقيون</small></div>}
+      ) : (
+        <div className="sim-badge live" title={`المراحل التحليلية تعمل على نماذج حقيقية عبر الخادم (${(state.liveProviders || []).join(' + ')})؛ المراحل الإدارية بنص جاهز، وأي مرحلة تفشل تُستبدل بنص محاكى موسوم بوضوح`}>
+          <i /> <span dir="ltr">LIVE · {state.liveLabel || 'AI AGENT'}</span> <small dir="ltr">{(state.liveProviders || []).join(' + ')}</small>
+        </div>
+      )}
 
       <div className="top-actions">
         <button className="ghost" onClick={onResetView} title="إعادة ضبط الكاميرا">⌖ الكاميرا</button>
@@ -39,6 +43,8 @@ export default function TopBar({ state, onNew, onMeeting, onResetView }) {
           ))}
         </div>
         <button className={state.meeting ? 'on' : 'ghost'} onClick={onMeeting}>👥 {state.meeting ? 'الاجتماع الجاري' : 'اجتماع'}</button>
+        <button className="ghost" onClick={onOps} title="مقاييس حقيقية من حالة المهام: مفتوحة، معطّلة، تنفيذات الذكاء، بطاقات الوكلاء، الإشعارات">📊 المراقبة</button>
+        <button className="ghost" onClick={onLibrary} title="مكتبة الوثائق الذكية: رفع، قراءة، بحث، مراجعات">📚 المكتبة</button>
         <button className="primary" onClick={() => onNew()}>＋ طلب جديد</button>
         {supabase && <button className="ghost" onClick={signOut} title="تسجيل الخروج">خروج</button>}
       </div>

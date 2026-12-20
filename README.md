@@ -63,23 +63,53 @@ npm run dev
 
 Files: `server/agentHandler.js` (prompts + provider calls), `server/vitePlugin.js` (dev), `api/agent.js` + `api/health.js` (Vercel), `src/engine/executors/RoutingExecutor.js` and `RemoteExecutor.js`. `ClaudeExecutor.js` is now just a reference stub.
 
-## Access control (no login by default)
+## Supervisor login (Supabase)
 
-The app has **no in-app login by default**. Who can reach it is decided by **Vercel Deployment Protection** (Project → Settings → Deployment Protection, *Vercel Authentication*): only people signed in to your Vercel team can open the site or call `/api/agent`. **Keep it ON.** If you switch it off, the site and the agent endpoint become public and anyone can spend your OpenAI balance.
+When `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are set, the app shows a sign-in screen and the agent endpoint is locked:
 
-Extra brake: `/api/agent` allows at most 120 model calls per 10 minutes per server instance (`AGENT_CALLS_PER_10MIN` to change). It is a safety net, not a quota (each serverless instance counts separately).
-
-### Optional: in-app supervisor login (Supabase)
-
-The code for a login screen is included but dormant. Turn it on by setting `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` and `SUPERVISOR_EMAILS` (then redeploy). With it on:
-
-- `/api/agent` accepts only a valid Supabase session whose **confirmed** email is in `SUPERVISOR_EMAILS` (server-side). Everyone else gets 401/403 and `/api/health` reports no live agents.
-- Accounts are created by you in Supabase (**Authentication → Users → Add user**, *Auto Confirm*). There is no sign-up screen; also switch off *Allow new users to sign up*.
+- `/api/agent` accepts only a valid Supabase session whose **confirmed** email is in `SUPERVISOR_EMAILS` (comma-separated, server-side only). Everyone else gets 401/403 and `/api/health` reports no live agents, so they only ever see simulated mode.
+- Accounts are created by you in Supabase (**Authentication → Users → Add user**, tick *Auto Confirm*). There is no sign-up screen. Also switch off **Allow new users to sign up** in Supabase (Authentication → Sign In / Providers); the allowlist already protects your OpenAI credit even if you don't.
+- On Vercel the gate **fails closed**: with no Supabase env, every call is refused. Locally, with no Supabase env, login is skipped so `npm run dev` just works.
+- Set `SUPERVISOR_EMAILS` and `OPENAI_API_KEY` in Vercel → Settings → Environment Variables, then redeploy.
 
 Files: `server/auth.js`, `src/lib/supabase.js`, `src/ui/AuthGate.jsx`, `src/ui/Login.jsx`.
 
 ## Later phases (structure already fits)
 
-- **Supabase:** persist `tasks`, `activity`, `documents`, `deliverables` (replace the in-memory arrays in `WorkflowEngine`; the tables and RLS already exist), Storage for attachments (the request form currently records file names only). Add a `tenant_id` for multi-client.
+- **Supabase:** persist `tasks`, `activity`, `documents`, `deliverables` (replace the in-memory arrays in `WorkflowEngine`; the tables and RLS already exist), Storage for attachments (the request form currently records file names only). Supervisor login is done (see above). Add a `tenant_id` for multi-client.
 - **Orchestration:** run `execute()` stages in n8n/queue workers; the engine becomes a thin state machine fed by events.
 - **Deploy:** `npm run build` → Vercel (static site + serverless function for the agent endpoint).
+
+## Phase 2 — specialized agents (local, not deployed)
+
+- **13 agents, each a folder** `src/agents/<folder>/` with `agent.js` (profile) and `instructions.md` (its own system prompt). Details: [docs/AGENTS.md](docs/AGENTS.md).
+- **Chief plans every task** (disciplines, capabilities, missing information, evidence level) → [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Controlled collaboration** between agents (budgets, loop prevention, escalation to the supervisor).
+- **Structured 12-section reports** with evidence checking: a finding is "supported" only if it cites a document whose content was really available.
+- **OpenAI and Claude** providers behind one backend endpoint. Every agent defaults to OpenAI; Claude is opt-in (`ANTHROPIC_API_KEY` + `ANTHROPIC_MODEL`, then `provider: 'anthropic'` per agent or `AGENT_PROVIDER_OVERRIDE=anthropic`).
+- **Knowledge bases** are interfaces only (empty) → [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md).
+- **Tests:** `npm test` (fictional data only). **Free pre-flight check:** `npm run check:live`.
+
+### Activating live mode safely
+1. `npm test` and `npm run build` must pass.
+2. Put keys in `.env` (never commit it). `npm run check:live` must print "Ready" (it makes no billable generation call).
+3. Keep Vercel Deployment Protection ON — the endpoint has no login of its own, so anyone who can open the site can spend your credit.
+4. Run one task locally and read the "Execution log" table in the deliverable: every stage shows its source (live / simulated / fallback).
+5. Only then add the same variables in Vercel and redeploy. The badge reads **LIVE · AI AGENT** only when a provider is configured and every instruction file is valid; otherwise it stays **DEMO · SIMULATED**.
+
+### Attachments, voice, meetings, export
+Uploads (images, PDF, Word/Excel/CAD text), voice notes, meetings with one/selected/all agents (address one by name), camera self-view, and export to Word / Excel / DXF. Legacy `.doc`/`.xls` and binary CAD (DWG, STEP, IGES, STL) can be imported as metadata only and cannot be exported.
+
+---
+
+## Phases 3–6 (local work — see the docs for honest status)
+
+| Phase | What | Docs |
+|---|---|---|
+| 3 | Document intelligence: PDF/OCR/Excel/DOCX processing, knowledge collections, permission-aware retrieval with citations, revision comparison | `docs/DOCUMENTS.md` |
+| 4 | Execution layer: LIVE failures **halt** (retry / demo / cancel — never silently simulated), lifecycle view, BLOCKED inputs, 9 quality gates, deterministic calculation registry, Excel/printable-PDF deliverables | `src/engine/lifecycle.js`, `qualityGates.js`, `src/calc/`, `src/deliverables/` |
+| 5 | Production **groundwork**: RBAC policy, job queue, notifications, monitoring, env check, DRAFT SQL migration (not applied) | `docs/PRODUCTION.md`, `docs/MIGRATION_REPORT.md` |
+| 6 | Intelligence logic: issues/patterns, scorecards, risks, forecasts, lessons, recommendations, instruction-change workflow, reports | `docs/INTELLIGENCE.md` |
+
+Run: `npm test` (all logic, fictional data) · `npm run build` · `npm run check:env` · `npm run dev`.
+**Not production-ready** — read `docs/PRODUCTION.md` before using real data.

@@ -8,14 +8,18 @@ import AgentCard from './ui/AgentCard.jsx';
 import TaskDetail from './ui/TaskDetail.jsx';
 import MeetingPanel from './ui/MeetingPanel.jsx';
 import NewRequestModal from './ui/NewRequestModal.jsx';
+import DocumentLibrary from './ui/DocumentLibrary.jsx';
+import OpsDashboard from './ui/OpsDashboard.jsx';
 
 export default function App() {
   const state = useEngineState();
   const sceneRef = useRef(null);
   const [tab, setTab] = useState('agents');
-  const [selection, setSelection] = useState(null); // {kind:'agent'|'task'|'meeting', id}
+  const [selection, setSelection] = useState(null); // {kind:'agent'|'task', id}
   const [modal, setModal] = useState(null);         // null | { serviceId? }
   const [toastMsg, setToastMsg] = useState(null);
+  const [libOpen, setLibOpen] = useState(false);
+  const [opsOpen, setOpsOpen] = useState(false);
 
   const toast = useCallback((text, tone = 'ok') => {
     setToastMsg({ text, tone, k: Date.now() });
@@ -54,7 +58,7 @@ export default function App() {
         selectedAgent={selection?.kind === 'agent' ? selection.id : null}
         onSelectAgent={(id) => { setSelection({ kind: 'agent', id }); setTab('agents'); }}
       />
-      <TopBar state={state} onNew={(preset) => setModal(preset || {})} onMeeting={() => setSelection({ kind: 'meeting' })} onResetView={() => sceneRef.current?.resetView()} />
+      <TopBar state={state} onNew={(preset) => setModal(preset || {})} onMeeting={() => setSelection({ kind: 'meeting' })} onLibrary={() => setLibOpen(true)} onOps={() => setOpsOpen(true)} onResetView={() => sceneRef.current?.resetView()} />
       <LeftPanel state={state} tab={tab} setTab={setTab} selection={selection} onSelect={select} onNew={() => setModal({})} />
 
       {selection?.kind === 'agent' && (
@@ -76,6 +80,8 @@ export default function App() {
           onCreated={(id) => { setModal(null); setTab('tasks'); setSelection({ kind: 'task', id }); toast(`تم إرسال الطلب ${id} إلى كبير الفنيين`); }}
         />
       )}
+      {opsOpen && <OpsDashboard onClose={() => setOpsOpen(false)} onOpenTask={(id) => setSelection({ kind: 'task', id })} />}
+      {libOpen && <DocumentLibrary toast={toast} onClose={() => setLibOpen(false)} />}
       {toastMsg && <div className={`toast ${toastMsg.tone}`} key={toastMsg.k}>{toastMsg.text}</div>}
     </div>
   );

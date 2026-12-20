@@ -6,6 +6,12 @@
 // back to generic text, so new services in services.js work immediately.
 // ─────────────────────────────────────────────────────────────
 
+import { agents } from '../../config/agents.js';
+import { capabilities } from '../../agents/capabilities.js';
+
+const agentName = Object.fromEntries(agents.map((a) => [a.id, a.short]));
+const ROLE = { primary: 'رئيسي', supporting: 'داعم', consulted: 'مستشار (ذُكر في الطلب)' };
+
 const clip = (s, n = 140) => (s && s.length > n ? s.slice(0, n) + '…' : s || '—');
 
 const findings = {
@@ -39,16 +45,26 @@ export const content = {
     ].join('\n'),
   }),
 
-  scope: ({ service }) => ({
-    lines: [{ who: 'chief', text: 'جارٍ تحديد النطاق وربطه بمعايير القبول…' }],
-    summary: 'اعتماد النطاق وربطه بمعايير القبول',
-    output: [
-      `**النطاق:** ${service.name}.`,
-      '',
-      '**معايير القبول:**',
-      ...service.acceptance.map((a) => `- ${a}`),
-    ].join('\n'),
-  }),
+  // The Chief's plan (src/engine/orchestrator.js) is part of the scope output.
+  scope: ({ service, task }) => {
+    const plan = task.plan;
+    return {
+      lines: [{ who: 'chief', text: 'جارٍ تحديد النطاق وربطه بمعايير القبول…' }],
+      summary: 'اعتماد النطاق وخطة الإسناد وربطهما بمعايير القبول',
+      output: [
+        `**النطاق:** ${service.name}.`,
+        '',
+        '**معايير القبول:**',
+        ...service.acceptance.map((a) => `- ${a}`),
+        ...(plan ? [
+          '',
+          '**خطة الإسناد (الوكيل الرئيسي):**',
+          ...plan.disciplines.map((d) => `- ${agentName[d.agentId] || d.agentId} — ${ROLE[d.role]}: ${capabilities[d.capability] || d.capability}`),
+          ...(plan.missingInformation.length ? ['', '**معلومات ناقصة مرصودة:**', ...plan.missingInformation.map((m) => `- ${m}`)] : []),
+        ] : []),
+      ].join('\n'),
+    };
+  },
 
   retrieval: ({ documents, project, task }) => {
     const mine = documents.filter((d) => d.project === project.code).slice(0, 4);
@@ -106,8 +122,20 @@ export const content = {
     }[service.id] || {};
     const lines = supporting.map((a) => ({ who: a.id, text: bank[a.id] || `${a.title}: لا ملاحظات جوهرية من جهتي.` }));
     lines.push({ who: 'primary', text: 'شكراً — سأدرج هذه النقاط في التقرير.' });
+    // Fictional agent-to-agent requests; the engine's broker validates and logs them.
+    const requestBank = {
+      'drawing-review': [
+        { from: 'arch', to: 'struct', kind: 'info', question: 'هل منسوب الأرضية النهائية في الدور المتكرر معتمد إنشائياً؟', reason: 'فرق منسوب بين اللوحتين (بيانات تجريبية)' },
+        { from: 'mep', to: 'bim', kind: 'conflict', question: 'مسار التكييف الرئيسي يتقاطع مع كمرة ساقطة عند المحور C-4 — من يعالج التعارض؟', reason: 'تعارض مسار مع عنصر إنشائي (بيانات تجريبية)' },
+      ],
+      'material-submittal': [
+        { from: 'struct', to: 'qaqc', kind: 'clarification', question: 'ما صيغة شهادة الاختبار المقبولة لهذه التشغيلة؟', reason: 'الشهادة لا تغطي التشغيلة المقترحة (بيانات تجريبية)' },
+        { from: 'procurement', to: 'struct', kind: 'info', question: 'هل تقبل مدة توريد 6 أسابيع إنشائياً؟', reason: 'مدة التوريد أطول من المخطط (بيانات تجريبية)' },
+      ],
+    }[service.id] || [];
     return {
       lines,
+      requests: requestBank,
       summary: `اجتماع تنسيق: ${supporting.length} تخصصات + ${primary.name}`,
       output: lines.slice(0, -1).map((l, i) => `- **${supporting[i].name}:** ${l.text}`).join('\n'),
     };

@@ -1,6 +1,6 @@
 // Mounts the agent backend inside `npm run dev` (same code as api/*.js on Vercel).
 import { loadEnv } from 'vite';
-import { handle, health } from './agentHandler.js';
+import { handle, health, errorResponse } from './agentHandler.js';
 import { authorize, allowCall } from './auth.js';
 
 const readBody = (req) => new Promise((resolve, reject) => {
@@ -28,8 +28,9 @@ export function agentApi() {
         try {
           res.end(JSON.stringify(await handle(await readBody(req), env)));
         } catch (e) {
-          res.statusCode = 500;
-          res.end(JSON.stringify({ error: String(e.message || e) }));
+          const r = errorResponse(e);
+          res.statusCode = r.status;
+          res.end(JSON.stringify(r.body));
         }
       });
     },
